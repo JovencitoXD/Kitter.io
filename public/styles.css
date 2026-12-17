@@ -506,3 +506,39 @@ main::before{background:rgba(195,104,91,.25)}
 ::-webkit-scrollbar-thumb{background:#466d4a;border-color:#19251b}
 @media(max-width:700px){.feature-strip>div{border-bottom-color:#354938}}
 @media(max-width:430px){.join-card{border-top-color:#354938}}
+
+/* Portada nueva: promociona el reto de reflejos en lugar de simular una partida. */
+.reaction-poster{width:min(100%,470px);padding:17px 19px 15px;border:1px solid #3c5a40;border-radius:25px;background:radial-gradient(ellipse at 50% 46%,#233d27 0,#19271c 67%),repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#ffffff08 30px,transparent 31px);box-shadow:0 28px 70px #0007,inset 0 1px #b5e3a51c;transform:rotate(1.2deg);position:relative;overflow:hidden}
+.reaction-poster::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0,transparent 30px,#9bc89509 31px,transparent 32px);pointer-events:none}
+.reaction-poster-head,.reaction-poster-foot{position:relative;z-index:1;display:flex;align-items:center}
+.reaction-poster-head{justify-content:space-between;font-size:9px;font-weight:900;letter-spacing:1px;color:#a6d9a1}
+.reaction-poster-head>span:first-child{display:flex;align-items:center;gap:7px}
+.reaction-poster-head>span:first-child i{font-style:normal;font-size:16px;color:#d5fa82}
+.poster-status{display:flex;align-items:center;gap:6px;color:#a7bba2;font-size:8px}
+.poster-status i{width:7px;height:7px;border-radius:50%;background:#83d46d;box-shadow:0 0 10px #83d46d}
+.reaction-stage{height:275px;position:relative;display:grid;place-items:center;isolation:isolate}
+.reaction-stage::before{content:"";position:absolute;width:270px;height:205px;border-radius:50%;background:#62ce5d15;filter:blur(32px);z-index:-1}
+.reaction-stage-note,.reaction-stage-caption{position:absolute;font-size:8px;font-weight:900;letter-spacing:1.6px;color:#9eb39a}
+.reaction-stage-note{left:6px;top:24px;transform:rotate(-5deg)}
+.reaction-stage-caption{right:7px;bottom:24px;transform:rotate(4deg);color:#bfdfb2}
+.reaction-target{width:194px;height:194px;border:1px solid #75bb704e;border-radius:50%;display:grid;place-items:center;position:relative;background:radial-gradient(circle,#294b30 0,#1d3422 58%,#17251a 59%);box-shadow:0 0 0 13px #72c86d0d,0 0 0 27px #72c86d08,inset 0 0 38px #70dc5e14}
+.reaction-target::before,.reaction-target::after{content:"";position:absolute;inset:14px;border:1px dashed #7ec67b45;border-radius:50%}
+.reaction-target::after{inset:-14px;border:1px solid #88d17320}
+.reaction-target span{position:absolute;top:34px;width:9px;height:9px;border-radius:50%;background:#c9f780;box-shadow:0 0 17px 5px #93f46b99}
+.reaction-target b{font:700 49px 'Space Grotesk',sans-serif;letter-spacing:-3px;color:#d7ffa0;text-shadow:0 0 25px #82e268a6;transform:rotate(-5deg)}
+.reaction-spark{position:absolute;font-size:27px;color:#b9ed7d;text-shadow:0 0 18px #76d86677}
+.reaction-spark-one{left:18%;top:32%;transform:rotate(-14deg)}
+.reaction-spark-two{right:17%;bottom:31%;color:#70d6a1;transform:rotate(13deg)}
+.reaction-poster-foot{gap:12px;padding:12px 4px 2px;border-top:1px solid #49634a7d}
+.reaction-friends{display:flex;align-items:center;padding-left:4px;flex:0 0 auto}
+.reaction-friends i{width:38px;height:38px;display:grid;place-items:center;border:2px solid #203225;border-radius:13px;background:color-mix(in srgb,var(--avatar-color) 20%,#17251a);margin-left:-5px;transform:rotate(-5deg)}
+.reaction-friends i:nth-child(2){transform:translateY(-4px) rotate(4deg)}
+.reaction-friends i:nth-child(3){transform:rotate(-2deg)}
+.reaction-friends .avatar-illustration{width:34px;height:34px}
+.reaction-poster-foot>span:nth-child(2){min-width:0;flex:1}
+.reaction-poster-foot b,.reaction-poster-foot small{display:block}
+.reaction-poster-foot b{font-size:10px;color:#e5f1e0}
+.reaction-poster-foot small{font-size:8px;color:#a1b29d;margin-top:4px}
+.reaction-lightning{width:32px;height:32px;display:grid;place-items:center;border:1px solid #4d7549;border-radius:10px;background:#28452c;color:#c5f58a;font-size:16px}
+@media(max-width:700px){.reaction-poster{width:min(94%,470px);padding:15px}.reaction-stage{height:240px}}
+@media(max-width:430px){.reaction-stage{height:210px}.reaction-target{width:158px;height:158px}.reaction-target b{font-size:42px}.reaction-stage-note,.reaction-stage-caption{font-size:7px}.reaction-poster-foot{gap:8px}.reaction-poster-foot b{font-size:9px}.reaction-poster-foot small{font-size:7px}.reaction-friends i{width:32px;height:32px}.reaction-friends .avatar-illustration{width:28px;height:28px}}

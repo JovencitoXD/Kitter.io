@@ -70,7 +70,9 @@ function avatarBadgeMarkup(id, color, className = "player-avatar") {
 $("homeAvatars").innerHTML = ["rana", "gato", "ajolote"].map((id) =>
   '<i title="' + esc(getAvatar(id).name) + '">' + avatarMarkup(id) + '</i>'
 ).join("");
-$("homeSketchAvatar").innerHTML = avatarMarkup("rana");
+$("heroReactionAvatars").innerHTML = ["rana", "gato", "ajolote"].map((id) =>
+  '<i style="--avatar-color:' + esc(avatarColorFor(id)) + '">' + avatarMarkup(id) + '</i>'
+).join("");
 function showView(id) {
   views.forEach((view) => $(view).classList.toggle("hidden", view !== id));
 }
