@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#17151d">
+  <meta name="theme-color" content="#f4f3e8">
   <title>Kitter.io — Dibuja, adivina y ríete</title>
   <meta name="description" content="Una sala privada para dibujar, adivinar y picarse con tus amigos.">
   <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js" defer></script>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -35,7 +35,7 @@
             <div class="join-row"><input id="roomCodeInput" maxlength="6" placeholder="ABC123" autocomplete="off"><button class="button button-dark" id="joinButton">Entrar <span>→</span></button></div>
           </div>
         </div>
-        <div class="hero-footnote"><span class="tiny-avatars"><i>🐸</i><i>🦊</i><i>🐼</i></span><span>De 2 a 10 jugadores · Solo con código</span></div>
+        <div class="hero-footnote"><span class="tiny-avatars" id="homeAvatars" aria-hidden="true"></span><span>De 2 a 10 jugadores · Solo con código</span></div>
       </div>
       <div class="hero-art" aria-label="Ilustración de una partida de dibujo">
         <div class="art-spark spark-a">✦</div><div class="art-spark spark-b">✳</div>
@@ -52,7 +52,7 @@
             </svg>
             <div class="guess-bubble">¿Un patinete intergaláctico? 👀</div>
           </div>
-          <div class="sketch-footer"><div class="sketch-person"><span class="mini-avatar purple">🐸</span><span><b>raniiita</b><small>está dibujando</small></span></div><div class="sketch-score"><span>★</span> 420</div></div>
+          <div class="sketch-footer"><div class="sketch-person"><span class="mini-avatar purple" id="homeSketchAvatar" aria-hidden="true"></span><span><b>raniiita</b><small>está dibujando</small></span></div><div class="sketch-score"><span>★</span> 420</div></div>
         </div>
         <div class="floating-note note-top"><span>💡</span> ¡pista nueva!</div>
         <div class="floating-note note-bottom"><span>🔥</span> Racha x4</div>
@@ -74,7 +74,7 @@
         <section class="panel settings-panel"><div class="panel-heading"><div><span class="section-kicker">REGLAS DE LA PARTIDA</span><h3>Ajustes</h3></div><span class="save-state" id="saveState">● se guardan en esta sala</span></div>
           <div class="setting-row"><div><b>Rondas</b><small>Todos dibujan una vez por ronda</small></div><div class="stepper"><button data-step="rounds" data-delta="-1">−</button><strong id="roundsValue">3</strong><button data-step="rounds" data-delta="1">+</button></div></div>
           <div class="setting-row"><div><b>Tiempo para dibujar</b><small>Y para adivinar en el chat</small></div><div class="select-wrap"><select id="drawSeconds"><option value="45">45 s</option><option value="60">60 s</option><option value="80" selected>80 s</option><option value="100">100 s</option><option value="120">120 s</option><option value="180">180 s</option></select></div></div>
-          <div class="setting-row"><div><b>Tiempo para palabras</b><small>Al empezar la partida</small></div><div class="select-wrap"><select id="wordSeconds"><option value="15">15 s</option><option value="30">30 s</option><option value="45" selected>45 s</option><option value="60">60 s</option><option value="90">90 s</option><option value="120">120 s</option></select></div></div>
+          <div class="setting-row"><div><b>Tiempo para palabras</b><small>Entre todos; por defecto, 30 segundos</small></div><div class="select-wrap"><select id="wordSeconds"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="45">45 s</option><option value="60">60 s</option><option value="90">90 s</option><option value="120">120 s</option></select></div></div>
           <div class="setting-divider"></div>
           <div class="mode-label"><b>Modo de puntuación</b><small>El anfitrión puede cambiarlo antes de empezar</small></div>
           <div class="mode-cards">
@@ -83,7 +83,7 @@
             <button class="mode-card" data-mode="equal"><span class="mode-icon">🟰</span><b>Igualitario</b><small>Mismos puntos para quienes acierten.</small></button>
           </div>
           <div class="toggle-row"><div><b>Pistas de letras</b><small>Se revela una letra al azar cada cierto tiempo</small></div><button class="toggle active" id="hintsToggle" aria-label="Activar pistas"><i></i></button></div>
-          <div class="toggle-row"><div><b>Completar palabras al azar</b><small>Se añaden si la lista se queda corta</small></div><button class="toggle active" id="autoWordsToggle" aria-label="Completar palabras al azar"><i></i></button></div>
+          <div class="toggle-row"><div><b>Saltar propuestas manuales</b><small>Empieza directamente con palabras aleatorias</small></div><button class="toggle" id="skipWordsToggle" aria-label="Saltar la fase de propuestas"><i></i></button></div>
           <button class="button button-primary start-button" id="startButton" disabled><span>▶</span> Play <small id="startHint">Hace falta otra persona</small></button>
           <div class="host-only-note" id="hostOnlyNote">Solo el anfitrión puede cambiar ajustes y empezar.</div>
         </section>
@@ -91,8 +91,8 @@
     </section>
 
     <section class="view app-view hidden" id="wordsView">
-      <div class="page-heading"><div><div class="eyebrow">PREPARANDO LA PARTIDA</div><h2>Rellena el saco de palabras</h2><p>Escribe palabras fáciles de dibujar. El servidor las guarda y las reparte sin repetir.</p></div><div class="countdown-chip"><span>⏱</span><b id="wordsTimer">--</b></div></div>
-      <div class="panel word-panel"><div class="word-progress"><div><b id="wordProgressLabel">Palabras de la sala</b><small>Objetivo para la partida: <span id="wordTargetLabel">0</span> opciones</small></div><div class="progress-track"><i id="wordProgressBar"></i></div></div><form class="word-form" id="wordForm"><input id="wordInput" maxlength="42" placeholder="Por ejemplo: montaña rusa" autocomplete="off"><button class="button button-primary">Añadir palabra <span>＋</span></button></form><div class="word-chips" id="myWordChips"></div><div class="word-actions"><button class="button button-light" id="randomWordButton">🎲 Añadir palabras aleatorias</button><span id="wordStatus">Al terminar el tiempo empezará el juego.</span></div></div>
+      <div class="page-heading"><div><div class="eyebrow">PREPARANDO LA PARTIDA</div><h2>¡Llenemos el cuaderno!</h2><p>Entre todos, proponed palabras dibujables. Si falta alguna al acabar el tiempo, el saco se completa solo.</p></div><div class="countdown-chip"><span>⏱</span><b id="wordsTimer">--</b></div></div>
+      <div class="panel word-panel"><div class="word-progress"><div><b id="wordProgressLabel">Palabras de la sala</b><small>Objetivo para la partida: <span id="wordTargetLabel">0</span> opciones</small></div><div class="progress-track"><i id="wordProgressBar"></i></div></div><form class="word-form" id="wordForm"><input id="wordInput" maxlength="42" placeholder="Por ejemplo: tortilla de patata" autocomplete="off"><button class="button button-primary">Añadir al cuaderno <span>＋</span></button></form><small class="word-rule-note">De 1 a 3 palabras, con 2 letras como mínimo en cada una. Mayúsculas y acentos no cuentan para repetir.</small><div class="word-chips" id="myWordChips"></div><div class="word-actions"><span id="wordStatus">Al terminar el tiempo, completaremos las opciones que falten.</span></div></div>
       <div class="countdown-cover hidden" id="countdownCover"><div class="countdown-number" id="countdownNumber">3</div><b>Que empiece el juego</b></div>
     </section>
 
@@ -101,7 +101,7 @@
       <section class="play-area">
         <div class="game-top"><div><span class="round-pill" id="gamePhaseLabel">Ronda 1 · turno 1</span><div class="word-display" id="wordDisplay">Elige una palabra…</div></div><div class="timer-ring" id="timerRing"><span id="gameTimer">80</span><small>seg</small></div></div>
         <div class="canvas-wrap"><canvas id="drawingCanvas" width="1000" height="600"></canvas><div class="canvas-empty" id="canvasEmpty"><span>✎</span><b>El dibujante está preparando su obra</b><small>Las teorías se aceptan en el chat →</small></div></div>
-        <div class="draw-toolbar" id="drawToolbar"><div class="tool-colors"><button class="color-swatch active" data-color="#29253a" style="--swatch:#29253a"></button><button class="color-swatch" data-color="#f16f55" style="--swatch:#f16f55"></button><button class="color-swatch" data-color="#ffbf3f" style="--swatch:#ffbf3f"></button><button class="color-swatch" data-color="#4f9dff" style="--swatch:#4f9dff"></button><button class="color-swatch" data-color="#45c6a5" style="--swatch:#45c6a5"></button><button class="color-swatch" data-color="#a56bff" style="--swatch:#a56bff"></button></div><label class="brush-size">Grosor <input id="brushSize" type="range" min="2" max="22" value="6"></label><button class="tool-button" id="eraserButton">⌫ Goma</button><button class="tool-button" id="clearButton">↺ Borrar</button></div>
+        <div class="draw-toolbar" id="drawToolbar" role="toolbar" aria-label="Herramientas de dibujo"><div class="draw-tools"><button class="tool-button active" data-tool="pencil" aria-label="Lápiz" title="Lápiz">✎</button><button class="tool-button" data-tool="line" aria-label="Línea" title="Línea">╱</button><button class="tool-button" data-tool="rectangle" aria-label="Rectángulo" title="Rectángulo">□</button><button class="tool-button" data-tool="ellipse" aria-label="Óvalo" title="Óvalo">◯</button><button class="tool-button" data-tool="fill" aria-label="Relleno" title="Bote de pintura">▰</button><button class="tool-button" data-tool="text" aria-label="Texto" title="Texto">T</button><button class="tool-button" data-tool="eyedropper" aria-label="Cuentagotas" title="Cuentagotas">◉</button><button class="tool-button" id="eraserButton" data-tool="eraser" aria-label="Goma" title="Goma">⌫</button></div><div class="tool-colors" aria-label="Colores"><button class="color-swatch active" aria-label="Tinta" data-color="#263c2d" style="--swatch:#263c2d"></button><button class="color-swatch" aria-label="Rojo" data-color="#e65c4f" style="--swatch:#e65c4f"></button><button class="color-swatch" aria-label="Amarillo" data-color="#f2bd43" style="--swatch:#f2bd43"></button><button class="color-swatch" aria-label="Azul" data-color="#4f9dff" style="--swatch:#4f9dff"></button><button class="color-swatch" aria-label="Verde" data-color="#39955e" style="--swatch:#39955e"></button><button class="color-swatch" aria-label="Morado" data-color="#9367d5" style="--swatch:#9367d5"></button></div><label class="brush-size">Grosor <input id="brushSize" type="range" min="2" max="22" value="6"></label><button class="tool-button clear-tool" id="clearButton" aria-label="Borrar todo" title="Borrar todo">↺</button></div>
       </section>
       <aside class="chat-panel panel"><div class="chat-heading"><div><span class="section-kicker">TIRA TU TEORÍA</span><h3>Chat</h3></div><span class="online-count" id="onlineCount">●</span></div><div class="chat-messages" id="chatMessages"></div><form class="chat-form" id="chatForm"><input id="chatInput" autocomplete="off" maxlength="100" placeholder="Escribe tu respuesta…"><button aria-label="Enviar">➤</button></form><div class="chat-footnote" id="chatFootnote">Solo el dibujante no puede adivinar.</div></aside>
       <div class="game-overlay hidden" id="choiceOverlay"><div class="choice-card"><span class="section-kicker">TU TURNO DE DIBUJAR</span><h2>Elige una palabra</h2><p>Solo tú puedes verla. ¡A dibujar!</p><div class="choice-options" id="choiceOptions"></div></div></div>
@@ -119,7 +119,7 @@
     </section>
   </main>
 
-  <div class="modal-backdrop hidden" id="identityModal"><form class="identity-modal panel" id="identityForm"><button class="modal-close" id="cancelIdentity" type="button" aria-label="Cerrar">×</button><span class="section-kicker">ANTES DE ENTRAR</span><h2 id="identityTitle">Tu nombre para jugar</h2><label class="identity-name-label" for="playerName">Nombre para esta sala</label><input class="identity-name-input" id="playerName" maxlength="20" placeholder="Tu nombre" autocomplete="nickname" required><span class="avatar-label">Elige un avatar</span><div class="avatar-options" id="avatarOptions"></div><p class="identity-note">Sin cuentas ni perfiles: tu nombre y avatar se usan solo en esta sala.</p><button class="button button-primary identity-submit" id="confirmIdentity" type="submit">Continuar</button></form></div>
+  <div class="modal-backdrop hidden" id="identityModal"><form class="identity-modal panel" id="identityForm"><button class="modal-close" id="cancelIdentity" type="button" aria-label="Cerrar">×</button><span class="section-kicker">ANTES DE ENTRAR</span><h2 id="identityTitle">Tu nombre para jugar</h2><label class="identity-name-label" for="playerName">Nombre para esta sala</label><input class="identity-name-input" id="playerName" maxlength="20" placeholder="Tu nombre" autocomplete="nickname" required><span class="avatar-label">Elige tu personaje</span><div class="avatar-options" id="avatarOptions"></div><small class="avatar-note" id="avatarNote" aria-live="polite"></small><p class="identity-note">Sin cuentas ni perfiles: tu nombre y personaje se usan solo en esta sala.</p><button class="button button-primary identity-submit" id="confirmIdentity" type="submit">Continuar</button></form></div>
   <div class="toast hidden" id="toast"></div>
   <footer class="site-footer"><span>© Kitter.io · Dibuja con convicción, aunque no sepas qué es</span><span>Hecho para jugar en grupo <b>✦</b></span></footer>
 </body>

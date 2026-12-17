@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
+import { avatarChoices, avatarColorFor } from "./public/avatars.js";
+import { cleanWord, normalizeWord, validateWord } from "./public/word-rules.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
@@ -54,10 +56,30 @@ const words = [
   "sandalia","zapatilla","sombrilla","chaqueta","impermeable","delantal","pijama","corona de flores","máscara","disfraz",
   "batería","guitarra eléctrica","saxofón","arpa","violonchelo","xilófono","partitura","metrónomo","cascabel","pandereta",
   "quesadilla","churro","croqueta","taco","paella","sushi","tostada","tarta de manzana","batido","flan",
-  "bufanda larga","par de botas","caja de herramientas","radio antigua","videoconsola","mando a distancia","teclado","ratón de ordenador","auriculares","impresora"
+  "bufanda larga","par de botas","caja de herramientas","radio antigua","videoconsola","mando a distancia","teclado","ratón de ordenador","auriculares","impresora",
+  "cachivache","zascandil","mequetrefe","gaznápiro","tarambana","botarate","fantoche","mamarracho","chiquilicuatre","chisgarabís",
+  "papanatas","alfeñique","zangolotino","tragaldabas","paparrucha","cuchufleta","birlibirloque","zurriburri","badulaque","mangurrián",
+  "chirimbolo","chanchullo","gurruño","chirimía","zarandaja","pachorra","jolgorio","algarabía","barullo","trifulca",
+  "berrinche","sarao","cachiporra","cascarrabias","zangolotear","zampabollos","soplagaitas","pelagatos","perendengue","chirimbolo",
+  "trasto","cacharro","chisme","trebejo","cachivaches","andarivel","zarapito","gazapo","gazmoñería","pataleta",
+  "zambomba","pandereta","fandango","chotis","zarzuela","cencerro","cucurucho","somormujo","chotacabras","alcaraván",
+  "orondo","patidifuso","despistado","ceporro","lelo","memo","palurdo","cateto","tontaina","majareta",
+  "chiflado","atolondrado","zopenco","zoquete","zote","pasmado","boquiabierto","cabezota","cabezón","cascarrabias",
+  "pompón","borborigmo","zurrón","aljibe","alcachofa","berberecho","escabeche","gazpacho","pestiño","buñuelo",
+  "chirimoya","albaricoque","membrillo","granadilla","guanábana","níspero","madroño","endrina","arándano","grosella",
+  "chirimbolo","petaca","morralla","menudillo","mendrugo","morcilla","gachas","puchero","cazuela","perol",
+  "birria","pizpireta","revoltoso","enredador","zaramullo","zarandillo","esperpento","papanatas","zanguango","zaragata",
+  "molinillo","matraca","carraca","cachivache volador","zascandil bailarín","mequetrefe espacial","gaznápiro dormido","tarambana veloz","botarate musical","fantoche elegante",
+  "pato con sombrero","gato en pijama","tortilla voladora","croqueta gigante","cactus bailarín","abuela astronauta","perro detective","vaca guitarrista","jirafa en patinete","pulpo panadero",
+  "calcetín perdido","silla nerviosa","pijama invisible","brócoli samurái","tostadora cantante","fantasma perezoso","paloma detective","caracol motero","patata con bigote","cabra influencer",
+  "robot friolero","rana con corona","pavo presumido","murciélago dormilón","pingüino torero","sofá volador","paraguas enfadado","reloj despistado","cuchara elegante","plátano detective",
+  "monstruo tímido","dragón vegetariano","pirata miope","mago sin varita","guitarra llorona","aspiradora fugitiva","lavadora espacial","lavavajillas rebelde","microondas filosófico","semáforo confuso",
+  "montaña de churros","castillo de almohadas","isla de calcetines","nube con gafas","volcán de chocolate","tren de babosas","cama elástica lunar","coche de sandías","tienda de dinosaurios","barco de papel",
+  "cocodrilo peluquero","erizo patinador","koala dormilón","gorila bailarín","búho despistado","tiburón dentista","medusa con botas","cangrejo pianista","ardilla astronauta","loro cotilla",
+  "esqueleto bailarín","zombi vegetariano","sirena en prácticas","hada con resaca","duende mecánico","ogro pastelero","vampiro alérgico","marciano perdido","alienígena panadero","fantasma con paraguas",
+  "señor del musgo","caja de chistes","bigote postizo","calcetín mágico","cepillo fugitivo","sombrero mordedor","lámpara gruñona","sopa de tornillos","nido de calcetines","cajón de misterios",
+  "escoba supersónica","armario secreto","cortina dramática","cortacésped cantante","cabra en monopatín","palmera con peluca","luna de queso","planeta de gelatina","galleta con ruedas","sandía astronauta"
 ];
-const playerAvatars = ["🐱","🐸","🦊","🐼","🐙","🦄","🐵","🐧","🐰","🐻","🦋","👾","🐯","🐨","🦝","🐲"];
-const avatarColors = ["#9b7bff","#4fc6a3","#ff8b79","#ffbd59","#4f9dff","#ef79ad","#6a687e"];
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function code() {
@@ -95,11 +117,6 @@ function broadcast(room, includeStrokes = true) {
   }
 }
 
-function normalize(text) {
-  return String(text || "").toLocaleLowerCase("es").normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").trim().replace(/\s+/g, " ");
-}
-
 function sampleThree(pool) {
   const picked = [];
   while (picked.length < 3 && pool.length) {
@@ -110,15 +127,15 @@ function sampleThree(pool) {
 }
 
 function fillWords(room, count) {
-  const seen = new Set([...room.used, ...room.pool.map(normalize)]);
-  const candidates = [...words].sort(() => Math.random() - 0.5);
+  const seen = new Set([...room.used, ...room.pool.map(normalizeWord)]);
+  const candidates = words.filter((word) => validateWord(word).valid).sort(() => Math.random() - 0.5);
   while (room.pool.length < count) {
-    let word = candidates.find((candidate) => !seen.has(normalize(candidate)));
+    let word = candidates.find((candidate) => !seen.has(normalizeWord(candidate)));
     if (!word) {
       const base = words[Math.floor(Math.random() * words.length)];
-      word = base + " " + (room.pool.length + 1);
+        word = base + " " + (room.pool.length + 1);
     }
-    seen.add(normalize(word));
+    seen.add(normalizeWord(word));
     room.pool.push(word);
   }
 }
@@ -166,7 +183,7 @@ function startTurn(room) {
     fillWords(room, 3 - room.options.length);
     room.options.push(...sampleThree(room.pool));
   }
-  room.options.forEach((word) => room.used.add(normalize(word)));
+  room.options.forEach((word) => room.used.add(normalizeWord(word)));
   room.phase = "choose";
   room.strokes = [];
   room.strokePoints = 0;
@@ -303,7 +320,7 @@ function createRoom(ws, player) {
   const hostId = player.id;
   const room = {
     code: roomCode, hostId, players: [{ ...player, score: 0, streak: 0, bestStreak: 0, ws, hostId, connected: true }],
-    settings: { rounds: 3, drawSeconds: 80, wordSeconds: 45, mode: "progressive", hints: true, autoWords: true },
+    settings: { rounds: 3, drawSeconds: 80, wordSeconds: 30, mode: "progressive", hints: true, skipWordPhase: false },
     phase: "lobby", round: 1, turnIndex: 0, pool: [], used: new Set(), options: [],
     strokes: [], strokePoints: 0, chat: [], guessed: [], drawings: [], results: [], recap: null, timer: null, hintTimer: null
   };
@@ -318,18 +335,25 @@ function parsePlayer(input) {
   const id = String(input?.id || "");
   const name = String(input?.name || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 20);
   if (!uuidPattern.test(id) || !name) return null;
-  const avatar = playerAvatars.includes(input.avatar) ? input.avatar : "🐱";
-  const avatarIndex = playerAvatars.indexOf(avatar);
+  const avatar = avatarChoices.find((choice) => choice.id === input.avatar);
+  if (!avatar) return null;
   return {
     id, name,
-    avatar,
-    color: avatarColors[avatarIndex % avatarColors.length]
+    avatar: avatar.id,
+    color: avatarColorFor(avatar.id)
   };
 }
 
 function handle(ws, message) {
   const data = message || {};
   if (data.type === "heartbeat") return send(ws, "heartbeat", { at: Date.now() });
+  if (data.type === "avatarStatus") {
+    const roomCode = String(data.code || "").toUpperCase().slice(0, 6);
+    const room = rooms.get(roomCode);
+    const excludeId = String(data.playerId || "");
+    const taken = room ? room.players.filter((member) => member.id !== excludeId).map((member) => member.avatar) : [];
+    return send(ws, "avatarStatus", { code: roomCode, found: Boolean(room), taken });
+  }
   if (data.type === "create") {
     const player = parsePlayer(data.player);
     if (!player) return send(ws, "error", { message: "Elige un nombre y un avatar para esta sala." });
@@ -349,6 +373,12 @@ function handle(ws, message) {
     if (activeElsewhere) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese jugador ya está conectado en otra pestaña." });
     pruneDisconnectedLobbyPlayers(room);
     const returning = room.players.find((item) => item.id === player.id);
+    const avatarOwner = room.players.find((item) => item.id !== player.id && item.avatar === player.avatar);
+    if (avatarOwner) return send(ws, "error", {
+      code: "AVATAR_TAKEN",
+      message: "Ese personaje ya está ocupado en esta sala. Elige otro.",
+      takenAvatars: room.players.filter((item) => item.id !== player.id).map((item) => item.avatar)
+    });
     if (returning) {
       if (returning.connected && returning.ws !== ws) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese jugador ya está conectado en otra pestaña." });
       returning.ws = ws;
@@ -364,7 +394,7 @@ function handle(ws, message) {
     }
     if (room.phase !== "lobby") return send(ws, "error", { message: "La partida ya está en marcha. Espera a que vuelva a la sala." });
     if (room.players.filter((item) => item.connected).length >= 10) return send(ws, "error", { message: "La sala está llena (máximo 10)." });
-    room.players.push({ id: String(player.id), name: String(player.name).slice(0, 20), avatar: player.avatar || "🐱", color: player.color || "#9b7bff", score: 0, streak: 0, bestStreak: 0, ws, hostId: room.hostId, connected: true });
+    room.players.push({ id: String(player.id), name: String(player.name).slice(0, 20), avatar: player.avatar, color: player.color, score: 0, streak: 0, bestStreak: 0, ws, hostId: room.hostId, connected: true });
     ws.roomCode = room.code;
     ws.playerId = player.id;
     broadcast(room);
@@ -378,10 +408,10 @@ function handle(ws, message) {
   if (data.type === "settings" && isHost && room.phase === "lobby") {
     room.settings.rounds = Math.max(1, Math.min(10, Number(data.settings?.rounds) || 3));
     room.settings.drawSeconds = Math.max(30, Math.min(180, Number(data.settings?.drawSeconds) || 80));
-    room.settings.wordSeconds = Math.max(15, Math.min(180, Number(data.settings?.wordSeconds) || 45));
+    room.settings.wordSeconds = Math.max(15, Math.min(180, Number(data.settings?.wordSeconds) || 30));
     room.settings.mode = ["progressive", "onechance", "equal"].includes(data.settings?.mode) ? data.settings.mode : "progressive";
     room.settings.hints = Boolean(data.settings?.hints);
-    room.settings.autoWords = Boolean(data.settings?.autoWords);
+    room.settings.skipWordPhase = Boolean(data.settings?.skipWordPhase);
     broadcast(room);
   }
   if (data.type === "close" && isHost) {
@@ -411,18 +441,15 @@ function handle(ws, message) {
   if (data.type === "words" && room.phase === "words") {
     const incoming = Array.isArray(data.words) ? data.words : [];
     for (const item of incoming.slice(0, 100)) {
-      const word = String(item).trim().replace(/\s+/g, " ").slice(0, 42);
-      const key = normalize(word);
-      if (key.length >= 2 && !room.pool.some((existing) => normalize(existing) === key)) room.pool.push(word);
+      const { valid, word } = validateWord(item);
+      if (!valid) {
+        send(ws, "error", { code: "INVALID_WORD", message: "Cada propuesta necesita palabras de al menos dos letras y un máximo de tres palabras." });
+        continue;
+      }
+      const key = normalizeWord(word);
+      if (!room.pool.some((existing) => normalizeWord(existing) === key)) room.pool.push(word);
     }
     if (room.pool.length >= room.players.length * room.settings.rounds * 3 || (Date.now() >= room.endsAt && room.pool.length >= 3)) beginGame(room);
-    else broadcast(room);
-  }
-  if (data.type === "randomWords" && room.phase === "words") {
-    const target = room.players.length * room.settings.rounds * 3;
-    const wanted = Math.max(3, Math.min(50, Number(data.count) || 10));
-    fillWords(room, Math.min(target, room.pool.length + wanted));
-    if (room.pool.length >= target || (Date.now() >= room.endsAt && room.pool.length >= 3)) beginGame(room);
     else broadcast(room);
   }
   if (data.type === "start" && isHost && room.phase === "lobby" && room.players.filter((item) => item.connected).length >= 2) {
@@ -434,21 +461,23 @@ function handle(ws, message) {
     room.endsAt = Date.now() + 3000;
     broadcast(room);
     room.timer = setTimeout(() => {
-      room.phase = "words";
       room.pool = [];
       room.used = new Set();
       room.drawings = [];
       room.round = 1;
       room.turnIndex = 0;
+      const target = room.players.length * room.settings.rounds * 3;
+      if (room.settings.skipWordPhase) {
+        fillWords(room, target);
+        beginGame(room);
+        return;
+      }
+      room.phase = "words";
       room.endsAt = Date.now() + room.settings.wordSeconds * 1000;
       broadcast(room);
       room.timer = setTimeout(() => {
-        if (room.settings.autoWords) fillWords(room, room.players.length * room.settings.rounds * 3);
-        if (room.pool.length >= 3) beginGame(room);
-        else {
-          room.phase = "words";
-          broadcast(room);
-        }
+        fillWords(room, target);
+        beginGame(room);
       }, room.settings.wordSeconds * 1000);
     }, 3000);
   }
@@ -462,7 +491,7 @@ function handle(ws, message) {
     player.lastGuessAt = now;
     const text = String(data.text || "").trim().slice(0, 100);
     if (!text) return;
-    const correct = normalize(text) === normalize(room.secret);
+    const correct = normalizeWord(text) === normalizeWord(room.secret);
     if (correct) {
       if (!room.guessed.some((entry) => entry.id === player.id)) {
         player.streak = (player.streak || 0) + 1;
@@ -490,16 +519,21 @@ function handle(ws, message) {
   if (data.type === "stroke" && room.phase === "draw" && player.id === room.drawerId) {
     const stroke = data.stroke;
     if (!stroke || !Array.isArray(stroke.points) || stroke.points.length < 1 || stroke.points.length > 200 || room.strokes.length >= 6000 || room.strokePoints >= 12000) return;
+    const tools = ["pencil", "eraser", "line", "rectangle", "ellipse", "fill", "text"];
+    const tool = tools.includes(stroke.tool) ? stroke.tool : stroke.erase ? "eraser" : "pencil";
+    const text = tool === "text" ? String(stroke.text || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40) : "";
+    if (tool === "text" && !text) return;
     const points = stroke.points.slice(0, Math.min(200, 12000 - room.strokePoints)).map((point) => ({
       x: Math.max(0, Math.min(1, Number(point.x) || 0)),
       y: Math.max(0, Math.min(1, Number(point.y) || 0))
     }));
     if (!points.length) return;
     room.strokes.push({
-      color: String(stroke.color || "#29253a").slice(0, 16),
+      tool,
+      color: /^#[\da-f]{6}$/i.test(stroke.color || "") ? stroke.color : "#263c2d",
       size: Math.max(1, Math.min(34, Number(stroke.size) || 4)),
-      erase: Boolean(stroke.erase),
-      points
+      points,
+      ...(tool === "text" ? { text } : {})
     });
     room.strokePoints += points.length;
     for (const member of room.players) send(member.ws, "stroke", { stroke: room.strokes[room.strokes.length - 1] });

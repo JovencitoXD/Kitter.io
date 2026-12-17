@@ -101,7 +101,11 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
   const pageText = await page.text();
   assert.match(pageText, /Kitter\.io/);
   assert.match(pageText, /identityModal/);
+  assert.match(pageText, /data-tool="fill"/);
+  assert.match(pageText, /skipWordsToggle/);
   assert.doesNotMatch(pageText, /Ranking global|TU PERFIL DE JUEGO/);
+  assert.equal((await fetch(baseUrl + "/avatars.js")).status, 200);
+  assert.equal((await fetch(baseUrl + "/word-rules.js")).status, 200);
 
   const host = makeClient();
   let guest = makeClient();
@@ -109,18 +113,28 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
   let mark = host.events.length;
   host.send({ type: "heartbeat" });
   await host.waitFor((event) => event.type === "heartbeat", mark);
-  const hostPlayer = { id: randomUUID(), name: "Dibu", avatar: "🐱" };
-  const guestPlayer = { id: randomUUID(), name: "Adivina", avatar: "🐸" };
+  const hostPlayer = { id: randomUUID(), name: "Dibu", avatar: "rana" };
+  const guestPlayer = { id: randomUUID(), name: "Adivina", avatar: "gato" };
 
   const createMark = host.events.length;
   host.send({ type: "create", player: hostPlayer });
   const created = await host.waitFor((event) => event.type === "created", createMark);
   const roomCode = created.code;
   mark = host.events.length;
+  host.send({ type: "avatarStatus", code: roomCode, playerId: hostPlayer.id });
+  assert.deepEqual((await host.waitFor((event) => event.type === "avatarStatus", mark)).taken, []);
+  mark = host.events.length;
   host.send({ type: "start" });
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.equal(host.events.slice(mark).some((event) => event.type === "state" && event.room.phase !== "lobby"), false, "una persona no puede iniciar la partida");
   const joinMark = host.events.length;
+  mark = guest.events.length;
+  guest.send({ type: "avatarStatus", code: roomCode, playerId: guestPlayer.id });
+  assert.deepEqual((await guest.waitFor((event) => event.type === "avatarStatus", mark)).taken, ["rana"]);
+  mark = guest.events.length;
+  guest.send({ type: "join", code: roomCode, player: { ...guestPlayer, id: randomUUID(), avatar: "rana" } });
+  assert.equal((await guest.waitFor((event) => event.type === "error", mark)).code, "AVATAR_TAKEN");
+  mark = host.events.length;
   guest.send({ type: "join", code: roomCode, player: guestPlayer });
   const lobby = await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2), joinMark);
   assert.equal(lobby.room.players.filter((player) => player.connected).length, 2);
@@ -145,9 +159,9 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
   await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && room.players.find((player) => player.id === guestPlayer.id).connected), mark);
 
   mark = host.events.length;
-  host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 15, mode: "onechance", hints: false, autoWords: false } });
+  host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 30, mode: "onechance", hints: false, skipWordPhase: false } });
   const configured = await host.waitFor(isState((room) => room.settings.mode === "onechance" && room.settings.rounds === 1), mark);
-  assert.equal(configured.room.settings.autoWords, false);
+  assert.equal(configured.room.settings.skipWordPhase, false);
 
   mark = host.events.length;
   host.send({ type: "start" });
@@ -157,14 +171,20 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
   const guestDuringWords = guest.events.length;
   const lateJoiner = makeClient();
   await lateJoiner.open();
-  lateJoiner.send({ type: "join", code: roomCode, player: { id: randomUUID(), name: "Tardío", avatar: "🐱", color: "#9b7bff" } });
+  lateJoiner.send({ type: "join", code: roomCode, player: { id: randomUUID(), name: "Tardío", avatar: "ajolote" } });
   await lateJoiner.waitFor((event) => event.type === "error", 0);
   await lateJoiner.close();
   await guest.waitFor(isState((room) => room.phase === "words"), guestDuringWords);
   mark = host.events.length;
-  await new Promise((resolve) => setTimeout(resolve, 15100));
-  host.send({ type: "words", words: ["escalera magnética", "calcetines parlantes", "cactus astronauta"] });
+  host.send({ type: "words", words: ["x"] });
+  assert.equal((await host.waitFor((event) => event.type === "error", mark)).code, "INVALID_WORD");
+  mark = host.events.length;
+  host.send({ type: "words", words: ["todo el mundo va muerto"] });
+  assert.equal((await host.waitFor((event) => event.type === "error", mark)).code, "INVALID_WORD");
+  mark = host.events.length;
+  host.send({ type: "words", words: ["Sí", "SÍ", "NO", "no", "skibidi", "tortilla de patata", "casa del árbol", "sida con lefa"] });
   let current = await host.waitFor(isState((room) => room.phase === "choose"), mark);
+  assert.equal(current.room.wordCount, 3, "deduplica sin distinguir mayúsculas ni tildes y conserva tres palabras en el saco tras repartir opciones");
   const seenOptions = new Set();
 
   for (let turn = 0; turn < 2; turn++) {
@@ -190,6 +210,14 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
       ? (await guest.waitFor(isState((room) => room.phase === "draw" && room.drawerId === hostPlayer.id), 0)).room
       : drawingState.room;
     assert.notEqual(guesserDrawingState.hint, word, "la palabra secreta no se filtra al adivinador");
+    for (const tool of ["line", "rectangle", "ellipse", "fill", "text", "eraser"]) {
+      const points = tool === "fill" || tool === "text"
+        ? [{ x: 0.3, y: 0.3 }]
+        : [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.8 }];
+      const toolMark = guesser.events.length;
+      drawer.send({ type: "stroke", stroke: { tool, text: tool === "text" ? "Hola" : undefined, color: "#ff0000", size: 6, points } });
+      assert.equal((await guesser.waitFor((event) => event.type === "stroke" && event.stroke.tool === tool, toolMark)).stroke.tool, tool);
+    }
     let strokeMark = guesser.events.length;
     drawer.send({ type: "stroke", stroke: { color: "#ff0000", size: 6, erase: false, points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.8 }] } });
     const liveStroke = await guesser.waitFor((event) => event.type === "stroke", strokeMark);
@@ -202,7 +230,7 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
     drawer.send({ type: "stroke", stroke: { color: "#ff0000", size: 6, erase: false, points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.8 }] } });
     await guesser.waitFor((event) => event.type === "stroke", strokeMark);
     mark = host.events.length;
-    guesser.send({ type: "guess", text: word });
+    guesser.send({ type: "guess", text: word.toLocaleUpperCase("es") });
     const afterGuess = await host.waitFor(isState((room) => room.phase === "between" || room.phase === "recap"), mark);
     if (turn === 0) {
       assert.equal(afterGuess.room.phase, "between");
@@ -231,17 +259,14 @@ test("flujo multijugador, identidad temporal, marcador por partida y reconexión
 
   async function quickRematch(mode, expectedScores) {
     mark = host.events.length;
-    host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 15, mode, hints: false, autoWords: true } });
+    host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 30, mode, hints: false, skipWordPhase: true } });
     await host.waitFor(isState((room) => room.phase === "lobby" && room.settings.mode === mode), mark);
     mark = host.events.length;
     host.send({ type: "start" });
     await host.waitFor(isState((room) => room.phase === "countdown"), mark);
-    mark = host.events.length;
-    await host.waitFor(isState((room) => room.phase === "words"), mark, 7000);
     let guestCursor = guest.events.length;
     mark = host.events.length;
-    host.send({ type: "randomWords", count: 6 });
-    let state = await host.waitFor(isState((room) => room.phase === "choose"), mark);
+    let state = await host.waitFor(isState((room) => room.phase === "choose"), mark, 7000);
     for (let turn = 0; turn < 2; turn++) {
       const drawer = state.room.drawerId === hostPlayer.id ? host : guest;
       const guesser = drawer === host ? guest : host;

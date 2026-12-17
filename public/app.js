@@ -1,22 +1,20 @@
+import { avatarChoices, avatarColorFor, avatarMarkup, getAvatar } from "./avatars.js";
+import { cleanWord, normalizeWord, validateWord } from "./word-rules.js";
+
 const $ = (id) => document.getElementById(id);
 const views = ["homeView", "lobbyView", "wordsView", "gameView", "resultsView"];
-const avatarChoices = ["🐱","🐸","🦊","🐼","🐙","🦄","🐵","🐧","🐰","🐻","🦋","👾","🐯","🐨","🦝","🐲"];
-const avatarColors = ["#9b7bff","#4fc6a3","#ff8b79","#ffbd59","#4f9dff","#ef79ad","#6a687e"];
+const avatarIds = avatarChoices.map((avatar) => avatar.id);
 const roomPlayerKey = "kitter-room-player";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let invitationCode = new URLSearchParams(location.search).get("room")?.toUpperCase().slice(0, 6) || null;
 if (invitationCode && !/^[A-Z0-9]{6}$/.test(invitationCode)) invitationCode = null;
 try { localStorage.removeItem("kitter-profile"); } catch {}
-function colorForAvatar(avatar) {
-  const index = Math.max(0, avatarChoices.indexOf(avatar));
-  return avatarColors[index % avatarColors.length];
-}
-function makePlayer(name = "", avatar = "🐱") {
-  return { id: crypto.randomUUID(), name, avatar, color: colorForAvatar(avatar) };
+function makePlayer(name = "", avatar = "rana") {
+  return { id: crypto.randomUUID(), name, avatar, color: avatarColorFor(avatar) };
 }
 function validPlayer(value) {
   return value && uuidPattern.test(value.id || "") && String(value.name || "").trim()
-    && avatarChoices.includes(value.avatar);
+    && avatarIds.includes(value.avatar);
 }
 let player = makePlayer();
 if (invitationCode) {
@@ -43,13 +41,17 @@ let socket;
 let connectionAttempts = 0;
 let toastTimer;
 let ownWords = [];
-let currentColor = "#29253a";
+let currentColor = "#263c2d";
 let brushSize = 6;
-let erasing = false;
+let currentTool = "pencil";
+let activeStrokeTool = "pencil";
 let drawing = false;
 let lastPoint = null;
 let pendingPoint = null;
 let drawFrame = null;
+let avatarStatusCode = null;
+let takenAvatars = new Set();
+let avatarStatusPending = false;
 let reactionTimer = null;
 let reactionStarted = 0;
 let reactionState = "idle";
@@ -59,6 +61,16 @@ function esc(value) {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   }[char]));
 }
+function avatarBadgeMarkup(id, color, className = "player-avatar") {
+  const avatar = getAvatar(id);
+  return '<span class="' + className + '" title="' + esc(avatar.name) + '" aria-label="' + esc(avatar.name) +
+    '" style="--avatar-color:' + esc(color || avatar.color) + ';background:' + esc(color || avatar.color) + '26">' +
+    avatarMarkup(id) + '</span>';
+}
+$("homeAvatars").innerHTML = ["rana", "gato", "ajolote"].map((id) =>
+  '<i title="' + esc(getAvatar(id).name) + '">' + avatarMarkup(id) + '</i>'
+).join("");
+$("homeSketchAvatar").innerHTML = avatarMarkup("rana");
 function showView(id) {
   views.forEach((view) => $(view).classList.toggle("hidden", view !== id));
 }
@@ -69,6 +81,15 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => element.classList.add("hidden"), 2800);
 }
+function requestAvatarStatus(code) {
+  avatarStatusCode = String(code || "").toUpperCase().slice(0, 6);
+  takenAvatars = new Set();
+  avatarStatusPending = Boolean(avatarStatusCode);
+  renderAvatarOptions();
+  if (avatarStatusPending && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "avatarStatus", code: avatarStatusCode, playerId: player.id }));
+  }
+}
 function connect() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(protocol + "//" + location.host + "/live");
@@ -77,6 +98,9 @@ function connect() {
     $("connectionLabel").textContent = "Servidor conectado";
     document.querySelector(".connection-pill").classList.add("online");
     socket.send(JSON.stringify({ type: "heartbeat" }));
+    if (pendingAction === "join" && avatarStatusCode) {
+      socket.send(JSON.stringify({ type: "avatarStatus", code: avatarStatusCode, playerId: player.id }));
+    }
     if (roomCode && room) {
       lastRoomAttempt = { type: "join", code: roomCode };
       socket.send(JSON.stringify({ type: "join", code: roomCode, player }));
@@ -105,6 +129,15 @@ function connect() {
   socket.addEventListener("message", (event) => {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === "avatarStatus") {
+      if (message.code === avatarStatusCode) {
+        takenAvatars = new Set(message.taken || []);
+        avatarStatusPending = false;
+        renderAvatarOptions();
+        if (!message.found) $("avatarNote").textContent = "No encuentro esa sala; comprueba el código antes de entrar.";
+      }
+      return;
+    }
     if (message.type === "created") {
       queuedRoomAction = null;
       roomCode = message.code;
@@ -135,6 +168,15 @@ function connect() {
       drawStroke($("drawingCanvas").getContext("2d"), message.stroke, $("drawingCanvas").width, $("drawingCanvas").height);
     }
     if (message.type === "error") {
+      if (message.code === "AVATAR_TAKEN") {
+        takenAvatars = new Set(message.takenAvatars || []);
+        avatarStatusPending = false;
+        pendingAction = "join";
+        renderAvatarOptions();
+        $("identityModal").classList.remove("hidden");
+        toast("Ese personaje ya está ocupado. Elige otro.");
+        return;
+      }
       if (message.code === "PLAYER_ALREADY_CONNECTED" && lastRoomAttempt && duplicateRetryCount === 0) {
         duplicateRetryCount = 1;
         player.id = crypto.randomUUID();
@@ -175,7 +217,7 @@ function emit(type, data = {}) {
   socket.send(JSON.stringify({ type, ...data }));
 }
 function playerCard(player) {
-  return '<div class="player-row ' + (player.connected ? "" : "disconnected") + '"><span class="player-avatar" style="background:' + esc(player.color) + '2a">' + esc(player.avatar) + '</span><span class="player-meta"><b>' + esc(player.name) + '</b><small>' + (player.host ? "Anfitrión de la sala" : player.connected ? "Listo para dibujar" : "Reconectando…") + '</small></span>' + (player.host ? '<span class="player-tag">HOST</span>' : "") + '</div>';
+  return '<div class="player-row ' + (player.connected ? "" : "disconnected") + '">' + avatarBadgeMarkup(player.avatar, player.color) + '<span class="player-meta"><b>' + esc(player.name) + '</b><small>' + (player.host ? "Anfitrión de la sala" : player.connected ? "Listo para dibujar" : "Reconectando…") + '</small></span>' + (player.host ? '<span class="player-tag">HOST</span>' : "") + '</div>';
 }
 function renderLobby() {
   $("roomCodeLabel").textContent = room.code;
@@ -191,7 +233,7 @@ function renderLobby() {
   $("wordSeconds").value = String(room.settings.wordSeconds);
   document.querySelectorAll(".mode-card").forEach((button) => button.classList.toggle("selected", button.dataset.mode === room.settings.mode));
   $("hintsToggle").classList.toggle("active", room.settings.hints);
-  $("autoWordsToggle").classList.toggle("active", room.settings.autoWords);
+  $("skipWordsToggle").classList.toggle("active", room.settings.skipWordPhase);
   $("startButton").disabled = !isHost || connectedCount < 2;
   $("startHint").textContent = connectedCount < 2 ? "Hace falta otra persona" : isHost ? "Se unirán todos al mismo tiempo" : "Esperando al anfitrión";
   $("hostOnlyNote").textContent = isHost ? "Los ajustes se guardan mientras la sala siga abierta." : "Solo el anfitrión puede cambiar ajustes y empezar.";
@@ -206,29 +248,117 @@ function renderWordStage() {
   $("wordsTimer").textContent = room.endsAt ? Math.max(0, Math.ceil((room.endsAt - Date.now()) / 1000)) + " s" : "…";
   $("myWordChips").innerHTML = ownWords.map((word) => '<span class="word-chip">' + esc(word) + '</span>').join("");
   $("wordStatus").textContent = room.wordCount >= target
-    ? "¡Saco completo! La partida empieza ahora."
-    : "Cada dibujante recibirá tres opciones que no se repetirán.";
+    ? "¡Lista completa! La partida empieza ahora."
+    : "Al acabar el reloj, el saco se completará con palabras sorpresa.";
   $("wordForm").querySelector("button").disabled = false;
-  $("randomWordButton").disabled = false;
+}
+function colorChannels(color) {
+  const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(color || "");
+  return match ? match.slice(1).map((part) => parseInt(part, 16)) : [38, 60, 45];
+}
+function floodFill(ctx, startX, startY, color, width, height) {
+  const image = ctx.getImageData(0, 0, width, height);
+  const pixels = image.data;
+  const replacement = colorChannels(color);
+  const x = Math.max(0, Math.min(width - 1, Math.floor(startX)));
+  const y = Math.max(0, Math.min(height - 1, Math.floor(startY)));
+  const start = y * width + x;
+  const startOffset = start * 4;
+  const target = [pixels[startOffset], pixels[startOffset + 1], pixels[startOffset + 2], pixels[startOffset + 3]];
+  if (target[3] === 255 && target[0] === replacement[0] && target[1] === replacement[1] && target[2] === replacement[2]) return;
+
+  const total = width * height;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  const enqueue = (index) => {
+    if (visited[index]) return;
+    visited[index] = 1;
+    queue[tail++] = index;
+  };
+  enqueue(start);
+  const tolerance = 24;
+  while (head < tail) {
+    const index = queue[head++];
+    const offset = index * 4;
+    if (Math.abs(pixels[offset] - target[0]) > tolerance
+      || Math.abs(pixels[offset + 1] - target[1]) > tolerance
+      || Math.abs(pixels[offset + 2] - target[2]) > tolerance
+      || Math.abs(pixels[offset + 3] - target[3]) > tolerance) continue;
+    pixels[offset] = replacement[0];
+    pixels[offset + 1] = replacement[1];
+    pixels[offset + 2] = replacement[2];
+    pixels[offset + 3] = 255;
+    const px = index % width;
+    if (px > 0) enqueue(index - 1);
+    if (px + 1 < width) enqueue(index + 1);
+    if (index >= width) enqueue(index - width);
+    if (index + width < total) enqueue(index + width);
+  }
+  ctx.putImageData(image, 0, 0);
 }
 function drawStroke(ctx, stroke, width, height) {
   if (!stroke.points?.length) return;
+  const tool = stroke.tool || (stroke.erase ? "eraser" : "pencil");
+  const first = stroke.points[0];
+  const last = stroke.points[stroke.points.length - 1];
+  const x1 = first.x * width;
+  const y1 = first.y * height;
+  const x2 = last.x * width;
+  const y2 = last.y * height;
+  if (tool === "fill") {
+    floodFill(ctx, x1, y1, stroke.color, width, height);
+    return;
+  }
   ctx.save();
-  ctx.globalCompositeOperation = stroke.erase ? "destination-out" : "source-over";
-  ctx.strokeStyle = stroke.color || "#29253a";
+  ctx.globalCompositeOperation = "source-over";
+  ctx.strokeStyle = tool === "eraser" ? "#fff" : stroke.color || "#263c2d";
+  ctx.fillStyle = tool === "eraser" ? "#fff" : stroke.color || "#263c2d";
   ctx.lineWidth = Math.max(1, stroke.size || 4) * width / 1000;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.beginPath();
-  ctx.moveTo(stroke.points[0].x * width, stroke.points[0].y * height);
-  for (let i = 1; i < stroke.points.length; i++) ctx.lineTo(stroke.points[i].x * width, stroke.points[i].y * height);
-  if (stroke.points.length === 1) ctx.lineTo(stroke.points[0].x * width + .1, stroke.points[0].y * height + .1);
-  ctx.stroke();
+  if (tool === "text") {
+    const text = String(stroke.text || "").slice(0, 40);
+    ctx.font = "700 " + Math.max(14, (stroke.size || 6) * 3) * width / 1000 + "px 'DM Sans', sans-serif";
+    ctx.textBaseline = "top";
+    ctx.fillText(text, x1, y1);
+  } else if (tool === "line") {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  } else if (tool === "rectangle") {
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+  } else if (tool === "ellipse") {
+    const rx = Math.abs(x2 - x1) / 2;
+    const ry = Math.abs(y2 - y1) / 2;
+    if (rx && ry) {
+      ctx.beginPath();
+      ctx.ellipse((x1 + x2) / 2, (y1 + y2) / 2, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    for (let i = 1; i < stroke.points.length; i++) {
+      ctx.lineTo(stroke.points[i].x * width, stroke.points[i].y * height);
+    }
+    if (stroke.points.length === 1) {
+      ctx.beginPath();
+      ctx.arc(x1, y1, Math.max(1, ctx.lineWidth / 2), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 function paintCanvas(canvas, strokes) {
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   (strokes || []).forEach((stroke) => drawStroke(ctx, stroke, canvas.width, canvas.height));
 }
 function renderGame() {
@@ -242,7 +372,7 @@ function renderGame() {
   $("gameTimer").textContent = seconds;
   $("timerRing").classList.toggle("urgent", seconds <= 10 && room.phase === "draw");
   $("scoreList").innerHTML = room.players.slice().sort((a, b) => b.score - a.score).map((player) =>
-    '<div class="score-item ' + (player.id === room.drawerId ? "active-drawer" : "") + '"><span class="player-avatar" style="background:' + esc(player.color) + '2a">' + esc(player.avatar) + '</span><b>' + esc(player.name) + '</b><strong>' + player.score + '</strong></div>'
+    '<div class="score-item ' + (player.id === room.drawerId ? "active-drawer" : "") + '">' + avatarBadgeMarkup(player.avatar, player.color) + '<b>' + esc(player.name) + '</b><strong>' + player.score + '</strong></div>'
   ).join("");
   $("onlineCount").textContent = "● " + room.players.filter((player) => player.connected).length;
   $("canvasEmpty").classList.toggle("hidden", room.phase === "draw" || (room.strokes && room.strokes.length > 0));
@@ -278,10 +408,10 @@ function renderResults() {
   const labels = ["🥈", "🥇", "🥉"];
   $("podium").innerHTML = order.map((player, index) => {
     const isFirst = player.place === 1;
-    return '<div class="podium-place ' + (isFirst ? "first" : "") + '"><div class="podium-person"><span class="podium-medal">' + (isFirst ? "👑" : labels[index]) + '</span><span class="podium-avatar" style="background:' + esc(player.color || "#eee8ff") + '35">' + esc(player.avatar) + '</span><b>' + esc(player.name) + '</b><small>' + player.score + ' pts</small></div><div class="podium-step">' + player.place + (player.place === 1 ? "º" : "º") + '</div></div>';
+    return '<div class="podium-place ' + (isFirst ? "first" : "") + '"><div class="podium-person"><span class="podium-medal">' + (isFirst ? "👑" : labels[index]) + '</span>' + avatarBadgeMarkup(player.avatar, player.color, "podium-avatar") + '<b>' + esc(player.name) + '</b><small>' + player.score + ' pts</small></div><div class="podium-step">' + player.place + (player.place === 1 ? "º" : "º") + '</div></div>';
   }).join("");
   $("fullRanking").innerHTML = results.map((player) =>
-    '<div class="ranking-row"><span class="ranking-rank">#' + player.place + '</span><span class="ranking-avatar" style="background:' + esc(player.color || "#eee8ff") + '35">' + esc(player.avatar) + '</span><span class="ranking-name">' + esc(player.name) + '</span><span class="ranking-score">' + player.score + ' pts</span></div>'
+    '<div class="ranking-row"><span class="ranking-rank">#' + player.place + '</span>' + avatarBadgeMarkup(player.avatar, player.color, "ranking-avatar") + '<span class="ranking-name">' + esc(player.name) + '</span><span class="ranking-score">' + player.score + ' pts</span></div>'
   ).join("");
   const mostGuessed = (room.drawings || []).slice().sort((a, b) => b.guessedBy.length - a.guessedBy.length)[0];
   const streak = results.slice().sort((a, b) => b.bestStreak - a.bestStreak)[0];
@@ -320,24 +450,41 @@ function renderRoom() {
     renderGame();
   }
 }
-let selectedAvatar = "🐱";
+let selectedAvatar = "rana";
+function renderAvatarOptions() {
+  const waiting = pendingAction === "join" && avatarStatusPending;
+  const available = avatarChoices.filter((avatar) => !takenAvatars.has(avatar.id));
+  if (!waiting && (!selectedAvatar || takenAvatars.has(selectedAvatar))) selectedAvatar = available[0]?.id || null;
+  $("avatarOptions").innerHTML = avatarChoices.map((avatar) => {
+    const unavailable = takenAvatars.has(avatar.id);
+    const disabled = waiting || unavailable;
+    const label = avatar.name + (unavailable ? ", ya elegido en esta sala" : "");
+    return '<button class="avatar-option ' + (avatar.id === selectedAvatar ? "selected " : "") + (unavailable ? "unavailable" : "") + '" type="button" data-avatar="' +
+      avatar.id + '" aria-label="' + esc(label) + '" aria-pressed="' + (avatar.id === selectedAvatar) + '" title="' + esc(label) +
+      '"' + (disabled ? " disabled" : "") + '>' + avatarMarkup(avatar.id) + '<small>' + esc(avatar.name) + '</small></button>';
+  }).join("");
+  $("avatarNote").textContent = waiting
+    ? "Comprobando qué personajes están libres…"
+    : pendingAction === "join" ? "Los personajes tachados ya tienen dueño en esta sala." : "Cada personaje solo puede elegirse una vez por sala.";
+  $("confirmIdentity").disabled = waiting || !selectedAvatar || takenAvatars.has(selectedAvatar);
+  $("avatarOptions").querySelectorAll("button:not(:disabled)").forEach((button) => button.addEventListener("click", () => {
+    selectedAvatar = button.dataset.avatar;
+    renderAvatarOptions();
+  }));
+}
 function identityModal(action) {
   pendingAction = action;
-  selectedAvatar = "🐱";
+  selectedAvatar = "rana";
   $("identityTitle").textContent = action === "create" ? "Pon tu nombre y crea sala" : "Pon tu nombre para unirte";
   $("confirmIdentity").textContent = action === "create" ? "Crear sala" : "Unirme a la sala";
   $("playerName").value = "";
-  $("avatarOptions").innerHTML = avatarChoices.map((avatar) =>
-    '<button class="avatar-option ' + (avatar === selectedAvatar ? "selected" : "") + '" type="button" data-avatar="' + avatar + '" aria-label="Avatar ' + avatar + '" aria-pressed="' + (avatar === selectedAvatar) + '">' + avatar + '</button>'
-  ).join("");
-  $("avatarOptions").querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
-    selectedAvatar = button.dataset.avatar;
-    $("avatarOptions").querySelectorAll("button").forEach((option) => {
-      const selected = option.dataset.avatar === selectedAvatar;
-      option.classList.toggle("selected", selected);
-      option.setAttribute("aria-pressed", String(selected));
-    });
-  }));
+  if (action === "join") requestAvatarStatus(invitationCode || $("roomCodeInput").value);
+  else {
+    avatarStatusCode = null;
+    avatarStatusPending = false;
+    takenAvatars = new Set();
+    renderAvatarOptions();
+  }
   $("identityModal").classList.remove("hidden");
   requestAnimationFrame(() => $("playerName").focus());
 }
@@ -347,6 +494,7 @@ function createRoom() {
 function joinRoom() {
   const code = $("roomCodeInput").value.trim().toUpperCase();
   if (code.length !== 6) return toast("El código tiene seis caracteres.");
+  invitationCode = code;
   identityModal("join");
 }
 function submitIdentity(event) {
@@ -355,8 +503,11 @@ function submitIdentity(event) {
   if (!name) return toast("Escribe un nombre para esta sala.");
   const action = pendingAction;
   if (!action) return;
-  const code = $("roomCodeInput").value.trim().toUpperCase();
+  const code = invitationCode || $("roomCodeInput").value.trim().toUpperCase();
   if (action === "join" && code.length !== 6) return toast("El código tiene seis caracteres.");
+  if (avatarStatusPending || !selectedAvatar || (action === "join" && takenAvatars.has(selectedAvatar))) {
+    return toast("Espera y elige un personaje que esté libre.");
+  }
   player = makePlayer(name, selectedAvatar);
   $("identityModal").classList.add("hidden");
   pendingAction = null;
@@ -378,7 +529,7 @@ function saveSettings() {
     wordSeconds: Number($("wordSeconds").value),
     mode: document.querySelector(".mode-card.selected")?.dataset.mode || "progressive",
     hints: $("hintsToggle").classList.contains("active"),
-    autoWords: $("autoWordsToggle").classList.contains("active")
+    skipWordPhase: $("skipWordsToggle").classList.contains("active")
   } });
 }
 function canvasPoint(event) {
@@ -387,29 +538,76 @@ function canvasPoint(event) {
 }
 function setupCanvas() {
   const canvas = $("drawingCanvas");
+  function isShapeTool(tool) {
+    return ["line", "rectangle", "ellipse"].includes(tool);
+  }
+  function sendStroke(tool, points, text = "") {
+    emit("stroke", { stroke: { tool, color: currentColor, size: brushSize, points, ...(text ? { text } : {}) } });
+  }
   function flushPoint() {
     drawFrame = null;
     if (!drawing || !lastPoint || !pendingPoint) return;
     const next = pendingPoint;
     pendingPoint = null;
-    emit("stroke", { stroke: { color: currentColor, size: brushSize, erase: erasing, points: [lastPoint, next] } });
+    sendStroke(activeStrokeTool, [lastPoint, next]);
     lastPoint = next;
   }
   canvas.addEventListener("pointerdown", (event) => {
     if (!room || room.phase !== "draw" || room.drawerId !== player.id) return;
+    const point = canvasPoint(event);
+    if (currentTool === "eyedropper") {
+      const rect = canvas.getBoundingClientRect();
+      const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(point.x * canvas.width)));
+      const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(point.y * canvas.height)));
+      const [red, green, blue] = canvas.getContext("2d").getImageData(px, py, 1, 1).data;
+      currentColor = "#" + [red, green, blue].map((value) => value.toString(16).padStart(2, "0")).join("");
+      document.querySelectorAll(".color-swatch").forEach((item) => item.classList.remove("active"));
+      setActiveTool("pencil");
+      event.preventDefault();
+      return;
+    }
+    if (currentTool === "text") {
+      const text = window.prompt("¿Qué quieres escribir en el dibujo?");
+      if (text?.trim()) sendStroke("text", [point], text.trim().slice(0, 40));
+      event.preventDefault();
+      return;
+    }
+    if (currentTool === "fill") {
+      sendStroke("fill", [point]);
+      event.preventDefault();
+      return;
+    }
     drawing = true;
+    activeStrokeTool = currentTool;
     canvas.setPointerCapture(event.pointerId);
-    lastPoint = canvasPoint(event);
-    pendingPoint = null;
-    emit("stroke", { stroke: { color: currentColor, size: brushSize, erase: erasing, points: [lastPoint, lastPoint] } });
+    lastPoint = point;
+    pendingPoint = point;
+    if (!isShapeTool(activeStrokeTool)) sendStroke(activeStrokeTool, [point]);
+    event.preventDefault();
   });
   canvas.addEventListener("pointermove", (event) => {
     if (!drawing || !lastPoint) return;
     pendingPoint = canvasPoint(event);
-    if (!drawFrame) drawFrame = requestAnimationFrame(flushPoint);
+    if (!drawFrame) drawFrame = requestAnimationFrame(() => {
+      drawFrame = null;
+      if (isShapeTool(activeStrokeTool)) {
+        paintCanvas(canvas, room?.strokes || []);
+        drawStroke(canvas.getContext("2d"), { tool: activeStrokeTool, color: currentColor, size: brushSize, points: [lastPoint, pendingPoint] }, canvas.width, canvas.height);
+      } else {
+        flushPoint();
+      }
+    });
   });
-  const stop = () => {
-    if (pendingPoint && drawing) flushPoint();
+  const stop = (event) => {
+    if (!drawing) return;
+    const end = event?.type === "pointerup" ? canvasPoint(event) : pendingPoint || lastPoint;
+    if (isShapeTool(activeStrokeTool)) {
+      if (event?.type === "pointerup") sendStroke(activeStrokeTool, [lastPoint, end]);
+      else paintCanvas(canvas, room?.strokes || []);
+    } else if (pendingPoint) {
+      pendingPoint = end;
+      flushPoint();
+    }
     drawing = false;
     lastPoint = null;
     pendingPoint = null;
@@ -418,6 +616,12 @@ function setupCanvas() {
   };
   canvas.addEventListener("pointerup", stop);
   canvas.addEventListener("pointercancel", stop);
+}
+function setActiveTool(tool) {
+  currentTool = tool;
+  document.querySelectorAll("[data-tool]").forEach((button) => button.classList.toggle("active", button.dataset.tool === tool));
+  const cursors = { fill: "cell", eyedropper: "copy", text: "text", eraser: "crosshair" };
+  $("drawingCanvas").style.cursor = cursors[tool] || "crosshair";
 }
 
 $("createButton").addEventListener("click", createRoom);
@@ -447,7 +651,7 @@ document.querySelectorAll(".mode-card").forEach((button) => button.addEventListe
   button.classList.add("selected");
   saveSettings();
 }));
-["hintsToggle","autoWordsToggle"].forEach((id) => $(id).addEventListener("click", () => {
+["hintsToggle","skipWordsToggle"].forEach((id) => $(id).addEventListener("click", () => {
   $(id).classList.toggle("active");
   saveSettings();
 }));
@@ -471,14 +675,14 @@ $("copyLinkButton").addEventListener("click", async () => {
 });
 $("wordForm").addEventListener("submit", (event) => {
   event.preventDefault();
-  const word = $("wordInput").value.trim().replace(/\s+/g, " ");
-  if (word.length < 2) return;
+  const validation = validateWord($("wordInput").value);
+  if (!validation.valid) return toast(validation.reason);
+  const word = validation.word;
   ownWords.push(word);
   $("wordInput").value = "";
   $("myWordChips").innerHTML = ownWords.map((item) => '<span class="word-chip">' + esc(item) + '</span>').join("");
   emit("words", { words: [word] });
 });
-$("randomWordButton").addEventListener("click", () => emit("randomWords", { count: 10 }));
 $("chatForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const text = $("chatInput").value.trim();
@@ -486,16 +690,15 @@ $("chatForm").addEventListener("submit", (event) => {
   emit("guess", { text });
   $("chatInput").value = "";
 });
+document.querySelectorAll("[data-tool]").forEach((button) => button.addEventListener("click", () => setActiveTool(button.dataset.tool)));
 document.querySelectorAll(".color-swatch").forEach((button) => button.addEventListener("click", () => {
   document.querySelectorAll(".color-swatch").forEach((item) => item.classList.remove("active"));
   button.classList.add("active");
   currentColor = button.dataset.color;
-  erasing = false;
-  $("eraserButton").classList.remove("active");
 }));
 $("brushSize").addEventListener("input", (event) => { brushSize = Number(event.target.value); });
-$("eraserButton").addEventListener("click", () => { erasing = !erasing; $("eraserButton").classList.toggle("active", erasing); });
 $("clearButton").addEventListener("click", () => emit("clear"));
+setActiveTool("pencil");
 setupCanvas();
 
 $("reactionButton").addEventListener("click", () => {

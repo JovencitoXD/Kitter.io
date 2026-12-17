@@ -13,9 +13,13 @@ No abras `public/index.html` directamente: la web necesita el servidor para cone
 
 Para probar la sala tú solo, abre la web en dos navegadores o perfiles distintos. Crea la sala en uno y mete el código en el otro con otro nombre.
 
-## Nombre y avatar
+## El cuaderno de la partida
 
-No hay cuentas ni perfiles. Al crear una sala o unirse, cada persona elige su nombre y avatar para esa sala. Los datos solo viven en la sala activa; el navegador guarda una clave temporal de pestaña para poder reconectar si se actualiza la página. Al salir o cerrar la sala, se elimina.
+La interfaz tiene estilo de cuaderno pautado y tinta verde. El tablero de dibujo y los dibujos de la galería siguen sobre fondo blanco.
+
+Al crear una sala o unirse, cada persona pone su nombre y elige uno de los personajes ilustrados que esté libre. No hay cuentas ni perfiles. La identidad solo sirve para esa sala; la pestaña conserva una clave temporal para reconectar tras una recarga.
+
+El pincel incluye lápiz, goma, línea, rectángulo, óvalo, bote de pintura, texto, cuentagotas, colores y grosor. Las herramientas que dibujan se sincronizan con el resto de la sala.
 
 ## Marcador de partida
 
@@ -35,4 +39,6 @@ Con las dependencias instaladas, ejecuta `node --test`. La prueba simula dos jug
 
 ## Palabras
 
-El prototipo incluye una lista inicial de palabras de uso común y permite añadir palabras en la sala. No consulta la RAE en tiempo real.
+La lista local combina vocabulario cotidiano con palabras y expresiones disparatadas. Al proponer una palabra se permiten de una a tres palabras, con dos letras como mínimo en cada una. No se bloquean bromas internas, insultos ni palabras desconocidas. El sistema ignora mayúsculas y tildes al detectar repeticiones y aciertos.
+
+La fase de propuestas dura 30 segundos por defecto y el anfitrión puede cambiar el tiempo. Si se alcanza el objetivo antes, la partida empieza; si faltan palabras al acabar el reloj, se añaden al azar. El anfitrión también puede activar «Saltar propuestas manuales» para empezar directamente con palabras aleatorias.
