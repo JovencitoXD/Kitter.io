@@ -19,8 +19,6 @@
     </a>
     <div class="topbar-right">
       <div class="connection-pill"><span class="connection-dot"></span><span id="connectionLabel">Conectando</span></div>
-      <button class="global-button" id="globalButton">★ Ranking global</button>
-      <button class="profile-button" id="profileButton" aria-label="Personalizar avatar"><span id="topAvatar">🐱</span><span id="topName">Tu perfil</span><span class="chevron">⌄</span></button>
     </div>
   </header>
 
@@ -111,7 +109,7 @@
     </section>
 
     <section class="view app-view hidden" id="resultsView">
-      <div class="page-heading results-heading"><div><div class="eyebrow">PARTIDA TERMINADA</div><h2>El museo de las obras maestras</h2><p>Clasificación, rachas y los dibujos que lo empezaron todo.</p></div><button class="button button-quiet" id="closeRoomButton">Cerrar sala</button></div>
+      <div class="page-heading results-heading"><div><div class="eyebrow">PARTIDA TERMINADA</div><h2>El museo de las obras maestras</h2><p>El marcador de esta partida, las rachas y los dibujos que lo empezaron todo.</p></div><button class="button button-quiet" id="closeRoomButton">Cerrar sala</button></div>
       <div class="podium" id="podium"></div>
       <div class="full-ranking panel" id="fullRanking"></div>
       <div class="result-stats" id="resultStats"></div>
@@ -121,8 +119,7 @@
     </section>
   </main>
 
-  <div class="modal-backdrop hidden" id="profileModal"><div class="profile-modal panel"><button class="modal-close" id="closeProfile">×</button><span class="section-kicker">TU PERFIL DE JUEGO</span><h2>Elige tu pinta</h2><label class="profile-name-label" for="profileName">Nombre visible</label><input class="profile-name-input" id="profileName" maxlength="20" placeholder="Tu nombre"><div class="avatar-options" id="avatarOptions"></div><div class="profile-colors" id="profileColors"></div><div class="profile-stats" id="profileStats"></div><button class="button button-primary profile-save" id="saveProfile">Guardar perfil</button></div></div>
-  <div class="modal-backdrop hidden" id="leaderboardModal"><div class="profile-modal panel"><button class="modal-close" id="closeLeaderboard">×</button><span class="section-kicker">KITTER.IO · GLOBAL</span><h2>Clasificación general</h2><div class="global-rank-list" id="globalRankList"></div></div></div>
+  <div class="modal-backdrop hidden" id="identityModal"><form class="identity-modal panel" id="identityForm"><button class="modal-close" id="cancelIdentity" type="button" aria-label="Cerrar">×</button><span class="section-kicker">ANTES DE ENTRAR</span><h2 id="identityTitle">Tu nombre para jugar</h2><label class="identity-name-label" for="playerName">Nombre para esta sala</label><input class="identity-name-input" id="playerName" maxlength="20" placeholder="Tu nombre" autocomplete="nickname" required><span class="avatar-label">Elige un avatar</span><div class="avatar-options" id="avatarOptions"></div><p class="identity-note">Sin cuentas ni perfiles: tu nombre y avatar se usan solo en esta sala.</p><button class="button button-primary identity-submit" id="confirmIdentity" type="submit">Continuar</button></form></div>
   <div class="toast hidden" id="toast"></div>
   <footer class="site-footer"><span>© Kitter.io · Dibuja con convicción, aunque no sepas qué es</span><span>Hecho para jugar en grupo <b>✦</b></span></footer>
 </body>

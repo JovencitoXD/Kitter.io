@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -12,7 +10,6 @@ import WebSocket from "ws";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let port;
 let baseUrl;
-let tempDirectory;
 let serverProcess;
 
 function getFreePort() {
@@ -29,7 +26,7 @@ function getFreePort() {
 async function waitForServer() {
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      const response = await fetch(baseUrl + "/api/leaderboard");
+      const response = await fetch(baseUrl + "/");
       if (response.ok) return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -78,13 +75,12 @@ function makeClient() {
 
 const isState = (predicate) => (event) => event.type === "state" && predicate(event.room);
 
-test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { timeout: 70000 }, async (t) => {
+test("flujo multijugador, identidad temporal, marcador por partida y reconexión", { timeout: 70000 }, async (t) => {
   port = await getFreePort();
   baseUrl = "http://127.0.0.1:" + port;
-  tempDirectory = await mkdtemp(path.join(os.tmpdir(), "kitter-flow-"));
   serverProcess = spawn(process.execPath, ["server.js"], {
     cwd: projectRoot,
-    env: { ...process.env, PORT: String(port), DB_PATH: path.join(tempDirectory, "kitter.sqlite") },
+    env: { ...process.env, PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"]
   });
   let serverOutput = "";
@@ -97,13 +93,15 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
       serverProcess.once("exit", resolve);
       setTimeout(resolve, 2500);
     });
-    await rm(tempDirectory, { recursive: true, force: true });
   });
 
   await waitForServer().catch((error) => { throw new Error(error.message + "\n" + serverOutput); });
   const page = await fetch(baseUrl + "/");
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Kitter\.io/);
+  const pageText = await page.text();
+  assert.match(pageText, /Kitter\.io/);
+  assert.match(pageText, /identityModal/);
+  assert.doesNotMatch(pageText, /Ranking global|TU PERFIL DE JUEGO/);
 
   const host = makeClient();
   let guest = makeClient();
@@ -111,11 +109,11 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
   let mark = host.events.length;
   host.send({ type: "heartbeat" });
   await host.waitFor((event) => event.type === "heartbeat", mark);
-  const hostProfile = { id: randomUUID(), name: "Dibu", avatar: "🐱", color: "#9b7bff" };
-  const guestProfile = { id: randomUUID(), name: "Adivina", avatar: "🐸", color: "#4fc6a3" };
+  const hostPlayer = { id: randomUUID(), name: "Dibu", avatar: "🐱" };
+  const guestPlayer = { id: randomUUID(), name: "Adivina", avatar: "🐸" };
 
   const createMark = host.events.length;
-  host.send({ type: "create", player: hostProfile });
+  host.send({ type: "create", player: hostPlayer });
   const created = await host.waitFor((event) => event.type === "created", createMark);
   const roomCode = created.code;
   mark = host.events.length;
@@ -123,28 +121,28 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.equal(host.events.slice(mark).some((event) => event.type === "state" && event.room.phase !== "lobby"), false, "una persona no puede iniciar la partida");
   const joinMark = host.events.length;
-  guest.send({ type: "join", code: roomCode, player: guestProfile });
+  guest.send({ type: "join", code: roomCode, player: guestPlayer });
   const lobby = await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2), joinMark);
   assert.equal(lobby.room.players.filter((player) => player.connected).length, 2);
 
   const duplicateTab = makeClient();
   await duplicateTab.open();
   let duplicateMark = duplicateTab.events.length;
-  duplicateTab.send({ type: "join", code: roomCode, player: hostProfile });
+  duplicateTab.send({ type: "join", code: roomCode, player: hostPlayer });
   assert.equal((await duplicateTab.waitFor((event) => event.type === "error", duplicateMark)).code, "PLAYER_ALREADY_CONNECTED");
   duplicateMark = duplicateTab.events.length;
-  duplicateTab.send({ type: "create", player: hostProfile });
+  duplicateTab.send({ type: "create", player: hostPlayer });
   assert.equal((await duplicateTab.waitFor((event) => event.type === "error", duplicateMark)).code, "PLAYER_ALREADY_CONNECTED");
   await duplicateTab.close();
 
   const disconnectMark = host.events.length;
   await guest.close();
-  await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && !room.players.find((player) => player.id === guestProfile.id).connected), disconnectMark, 3000);
+  await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && !room.players.find((player) => player.id === guestPlayer.id).connected), disconnectMark, 3000);
   guest = makeClient();
   await guest.open();
   mark = host.events.length;
-  guest.send({ type: "join", code: roomCode, player: guestProfile });
-  await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && room.players.find((player) => player.id === guestProfile.id).connected), mark);
+  guest.send({ type: "join", code: roomCode, player: guestPlayer });
+  await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && room.players.find((player) => player.id === guestPlayer.id).connected), mark);
 
   mark = host.events.length;
   host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 15, mode: "onechance", hints: false, autoWords: false } });
@@ -173,15 +171,15 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
     if (current.room.phase !== "choose") {
       current = await host.waitFor(isState((room) => room.phase === "choose"), host.events.length, 8000);
     }
-    const drawer = current.room.drawerId === hostProfile.id ? host : guest;
+    const drawer = current.room.drawerId === hostPlayer.id ? host : guest;
     const guesser = drawer === host ? guest : host;
     const drawerState = drawer === host
       ? current.room
-      : (await drawer.waitFor(isState((room) => room.phase === "choose" && room.drawerId === guestProfile.id), 0)).room;
+      : (await drawer.waitFor(isState((room) => room.phase === "choose" && room.drawerId === guestPlayer.id), 0)).room;
     assert.equal(drawerState.options.length, 3);
     drawerState.options.forEach((word) => seenOptions.add(word));
     const guesserState = drawer === host
-      ? (await guest.waitFor(isState((room) => room.phase === "choose" && room.drawerId === hostProfile.id), 0)).room
+      ? (await guest.waitFor(isState((room) => room.phase === "choose" && room.drawerId === hostPlayer.id), 0)).room
       : current.room;
     assert.equal(guesserState.options, null, "las opciones secretas solo se envían al dibujante");
     const word = drawerState.options[0];
@@ -189,7 +187,7 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
     drawer.send({ type: "choose", word });
     const drawingState = await host.waitFor(isState((room) => room.phase === "draw" && room.drawerId === drawerState.drawerId), mark);
     const guesserDrawingState = drawer === host
-      ? (await guest.waitFor(isState((room) => room.phase === "draw" && room.drawerId === hostProfile.id), 0)).room
+      ? (await guest.waitFor(isState((room) => room.phase === "draw" && room.drawerId === hostPlayer.id), 0)).room
       : drawingState.room;
     assert.notEqual(guesserDrawingState.hint, word, "la palabra secreta no se filtra al adivinador");
     let strokeMark = guesser.events.length;
@@ -220,15 +218,16 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
   assert.deepEqual(current.room.results.map((player) => player.score).sort((a, b) => a - b), [175, 175]);
   assert.equal(current.room.drawings[0].strokes.length, 1);
   assert.equal(seenOptions.size, 6, "las opciones se retiran del saco incluso cuando no se eligen");
-  const ranking = await fetch(baseUrl + "/api/leaderboard").then((response) => response.json());
-  const storedIds = ranking.filter((player) => [hostProfile.id, guestProfile.id].includes(player.id));
-  assert.equal(storedIds.length, 2);
-  assert.ok(storedIds.every((player) => player.gamesPlayed === 1 && player.totalScore === 175));
+  assert.equal((await fetch(baseUrl + "/api/leaderboard")).status, 404, "no hay clasificación guardada entre partidas");
+  assert.equal((await fetch(baseUrl + "/api/profile")).status, 404, "no hay perfiles persistentes");
 
   mark = host.events.length;
   host.send({ type: "lobby" });
   const lobbyAgain = await host.waitFor(isState((room) => room.phase === "lobby"), mark);
   assert.equal(lobbyAgain.room.settings.mode, "onechance");
+  assert.equal(lobbyAgain.room.results.length, 0, "el marcador anterior se borra al preparar otra partida");
+  assert.equal(lobbyAgain.room.drawings.length, 0, "la galería anterior se borra al preparar otra partida");
+  assert.ok(lobbyAgain.room.players.every((player) => player.score === 0));
 
   async function quickRematch(mode, expectedScores) {
     mark = host.events.length;
@@ -244,11 +243,11 @@ test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { ti
     host.send({ type: "randomWords", count: 6 });
     let state = await host.waitFor(isState((room) => room.phase === "choose"), mark);
     for (let turn = 0; turn < 2; turn++) {
-      const drawer = state.room.drawerId === hostProfile.id ? host : guest;
+      const drawer = state.room.drawerId === hostPlayer.id ? host : guest;
       const guesser = drawer === host ? guest : host;
       const drawerState = drawer === host
         ? state.room
-        : (await guest.waitFor(isState((room) => room.phase === "choose" && room.drawerId === guestProfile.id), guestCursor)).room;
+        : (await guest.waitFor(isState((room) => room.phase === "choose" && room.drawerId === guestPlayer.id), guestCursor)).room;
       const word = drawerState.options[0];
       const nextHostCursor = host.events.length;
       const nextGuestCursor = guest.events.length;

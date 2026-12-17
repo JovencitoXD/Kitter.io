@@ -1,32 +1,38 @@
 const $ = (id) => document.getElementById(id);
 const views = ["homeView", "lobbyView", "wordsView", "gameView", "resultsView"];
 const avatarChoices = ["🐱","🐸","🦊","🐼","🐙","🦄","🐵","🐧","🐰","🐻","🦋","👾","🐯","🐨","🦝","🐲"];
-const profileColors = ["#9b7bff","#ff8b79","#ffbd59","#4fc6a3","#4f9dff","#ef79ad","#6a687e"];
-const tabProfileKey = "kitter-tab-player-id";
+const avatarColors = ["#9b7bff","#4fc6a3","#ff8b79","#ffbd59","#4f9dff","#ef79ad","#6a687e"];
+const roomPlayerKey = "kitter-room-player";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-let profile;
-try {
-  profile = JSON.parse(localStorage.getItem("kitter-profile") || "null");
-} catch {
-  profile = null;
-}
-let tabProfileId;
-try {
-  tabProfileId = sessionStorage.getItem(tabProfileKey);
-  if (!uuidPattern.test(tabProfileId || "")) {
-    tabProfileId = crypto.randomUUID();
-    sessionStorage.setItem(tabProfileKey, tabProfileId);
-  }
-} catch {
-  tabProfileId = crypto.randomUUID();
-}
-if (!profile || typeof profile !== "object") profile = { name: "", avatar: "🐱", color: "#9b7bff" };
-profile.id = tabProfileId;
-profile.name = String(profile.name || "").slice(0, 20);
-if (!avatarChoices.includes(profile.avatar)) profile.avatar = "🐱";
-if (!profileColors.includes(profile.color)) profile.color = "#9b7bff";
 let invitationCode = new URLSearchParams(location.search).get("room")?.toUpperCase().slice(0, 6) || null;
 if (invitationCode && !/^[A-Z0-9]{6}$/.test(invitationCode)) invitationCode = null;
+try { localStorage.removeItem("kitter-profile"); } catch {}
+function colorForAvatar(avatar) {
+  const index = Math.max(0, avatarChoices.indexOf(avatar));
+  return avatarColors[index % avatarColors.length];
+}
+function makePlayer(name = "", avatar = "🐱") {
+  return { id: crypto.randomUUID(), name, avatar, color: colorForAvatar(avatar) };
+}
+function validPlayer(value) {
+  return value && uuidPattern.test(value.id || "") && String(value.name || "").trim()
+    && avatarChoices.includes(value.avatar);
+}
+let player = makePlayer();
+if (invitationCode) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(roomPlayerKey) || "null");
+    if (saved?.roomCode === invitationCode && validPlayer(saved.player)) player = { ...saved.player };
+  } catch {}
+}
+function saveRoomPlayer(code) {
+  if (!validPlayer(player)) return;
+  try { sessionStorage.setItem(roomPlayerKey, JSON.stringify({ roomCode: code, player })); } catch {}
+}
+function clearRoomPlayer() {
+  try { sessionStorage.removeItem(roomPlayerKey); } catch {}
+  player = makePlayer();
+}
 let room = null;
 let roomCode = null;
 let queuedRoomAction = null;
@@ -56,24 +62,12 @@ function esc(value) {
 function showView(id) {
   views.forEach((view) => $(view).classList.toggle("hidden", view !== id));
 }
-function saveProfile() {
-  try { sessionStorage.setItem(tabProfileKey, profile.id); } catch {}
-  try { localStorage.setItem("kitter-profile", JSON.stringify(profile)); } catch {}
-  $("topAvatar").textContent = profile.avatar;
-  $("topAvatar").style.background = profile.color + "30";
-  $("topName").textContent = profile.name || "Tu perfil";
-}
 function toast(message) {
   const element = $("toast");
   element.textContent = message;
   element.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => element.classList.add("hidden"), 2800);
-}
-async function api(url, options = {}) {
-  const response = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
-  if (!response.ok) throw new Error("No se pudo consultar el servidor.");
-  return response.json();
 }
 function connect() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -85,15 +79,15 @@ function connect() {
     socket.send(JSON.stringify({ type: "heartbeat" }));
     if (roomCode && room) {
       lastRoomAttempt = { type: "join", code: roomCode };
-      socket.send(JSON.stringify({ type: "join", code: roomCode, player: profile }));
+      socket.send(JSON.stringify({ type: "join", code: roomCode, player }));
     }
     else if (queuedRoomAction) {
       socket.send(JSON.stringify(queuedRoomAction));
       queuedRoomAction = null;
     }
-    else if (invitationCode && profile.name) {
+    else if (invitationCode && player.name) {
       lastRoomAttempt = { type: "join", code: invitationCode };
-      socket.send(JSON.stringify({ type: "join", code: invitationCode, player: profile }));
+      socket.send(JSON.stringify({ type: "join", code: invitationCode, player }));
     }
   });
   socket.addEventListener("close", () => {
@@ -114,6 +108,7 @@ function connect() {
     if (message.type === "created") {
       queuedRoomAction = null;
       roomCode = message.code;
+      saveRoomPlayer(message.code);
       history.replaceState({}, "", "?room=" + message.code);
       toast("Sala creada. Pasa el código a tu gente.");
     }
@@ -127,6 +122,7 @@ function connect() {
       if (room?.phase === "countdown" && message.room.phase === "words") ownWords = [];
       room = message.room;
       roomCode = room.code;
+      saveRoomPlayer(room.code);
       if (new URLSearchParams(location.search).get("room") !== room.code) {
         history.replaceState({}, "", "?room=" + room.code);
       }
@@ -141,12 +137,10 @@ function connect() {
     if (message.type === "error") {
       if (message.code === "PLAYER_ALREADY_CONNECTED" && lastRoomAttempt && duplicateRetryCount === 0) {
         duplicateRetryCount = 1;
-        profile.id = crypto.randomUUID();
-        try { sessionStorage.setItem(tabProfileKey, profile.id); } catch {}
-        saveProfile();
-        const retry = { ...lastRoomAttempt, player: profile };
+        player.id = crypto.randomUUID();
+        const retry = { ...lastRoomAttempt, player };
         queuedRoomAction = null;
-        toast("Esta pestaña ya tiene un perfil propio. Probando de nuevo…");
+        toast("Esta pestaña usará una identidad temporal distinta. Probando de nuevo…");
         emit(retry.type, retry.type === "join" ? { code: retry.code, player: retry.player } : { player: retry.player });
         return;
       }
@@ -161,6 +155,7 @@ function connect() {
       roomCode = null;
       invitationCode = null;
       ownWords = [];
+      clearRoomPlayer();
       history.replaceState({}, "", location.pathname);
       showView("homeView");
       toast("La sala se ha cerrado.");
@@ -187,7 +182,7 @@ function renderLobby() {
   const connectedCount = room.players.filter((player) => player.connected).length;
   $("playerCount").textContent = connectedCount + "/10";
   $("playerList").innerHTML = room.players.map(playerCard).join("");
-  const isHost = room.hostId === profile.id;
+  const isHost = room.hostId === player.id;
   $("waitingNote").textContent = connectedCount < 2
     ? "Falta alguien para poder empezar…"
     : isHost ? "Tu gente ya está aquí. Cuando quieras, dale a Play." : "El anfitrión puede empezar cuando quiera.";
@@ -237,7 +232,7 @@ function paintCanvas(canvas, strokes) {
   (strokes || []).forEach((stroke) => drawStroke(ctx, stroke, canvas.width, canvas.height));
 }
 function renderGame() {
-  const isDrawer = room.drawerId === profile.id;
+  const isDrawer = room.drawerId === player.id;
   $("gamePhaseLabel").textContent = room.phase === "choose" ? "Tu turno · elige palabra" : "Ronda " + (room.recap?.round || room.round) + " / " + room.roundCount;
   $("roundLabel").textContent = "RONDA " + (room.recap?.round || room.round) + " / " + room.roundCount;
   const drawer = room.players.find((player) => player.id === room.drawerId);
@@ -253,9 +248,9 @@ function renderGame() {
   $("canvasEmpty").classList.toggle("hidden", room.phase === "draw" || (room.strokes && room.strokes.length > 0));
   $("canvasEmpty").querySelector("b").textContent = room.phase === "choose" ? (isDrawer ? "Elige una palabra arriba" : (drawer?.name || "El dibujante") + " está eligiendo") : "El dibujante está preparando su obra";
   $("drawToolbar").classList.toggle("hidden", !isDrawer || room.phase !== "draw");
-  const canGuess = room.phase === "draw" && !isDrawer && !(room.guessed || []).includes(profile.id);
+  const canGuess = room.phase === "draw" && !isDrawer && !(room.guessed || []).includes(player.id);
   $("chatInput").disabled = !canGuess;
-  $("chatInput").placeholder = canGuess ? "Escribe tu respuesta…" : isDrawer ? "Estás dibujando, no puedes adivinar" : (room.guessed || []).includes(profile.id) ? "¡Ya has acertado!" : "El chat se abre en el turno";
+  $("chatInput").placeholder = canGuess ? "Escribe tu respuesta…" : isDrawer ? "Estás dibujando, no puedes adivinar" : (room.guessed || []).includes(player.id) ? "¡Ya has acertado!" : "El chat se abre en el turno";
   $("chatForm").querySelector("button").disabled = !canGuess;
   $("chatMessages").innerHTML = (room.chat || []).slice(-70).map((line) => line.system
     ? '<div class="chat-line system">' + esc(line.name) + " " + esc(line.text) + '</div>'
@@ -302,7 +297,7 @@ function renderResults() {
     '<article class="drawing-card"><canvas width="600" height="360" data-drawing="' + index + '"></canvas><div class="drawing-caption"><span><b>' + esc(drawing.word) + '</b><small>' + esc(drawing.drawer) + ' · ronda ' + drawing.round + '</small></span><span class="drawing-guesses">' + drawing.guessedBy.length + ' acertaron</span></div></article>'
   ).join("");
   $("galleryGrid").querySelectorAll("canvas").forEach((canvas) => paintCanvas(canvas, room.drawings[Number(canvas.dataset.drawing)].strokes));
-  const isHost = room.hostId === profile.id;
+  const isHost = room.hostId === player.id;
   $("againButton").disabled = !isHost;
   $("againButton").title = isHost ? "" : "El anfitrión inicia la siguiente partida";
   $("closeRoomButton").disabled = !isHost;
@@ -325,49 +320,55 @@ function renderRoom() {
     renderGame();
   }
 }
-function profileModal() {
-  $("profileName").value = profile.name;
-  $("avatarOptions").innerHTML = avatarChoices.map((avatar) => '<button class="avatar-option ' + (avatar === profile.avatar ? "selected" : "") + '" data-avatar="' + avatar + '">' + avatar + '</button>').join("");
-  $("profileColors").innerHTML = profileColors.map((color) => '<button class="profile-color ' + (color === profile.color ? "selected" : "") + '" data-color="' + color + '" style="--color:' + color + '"></button>').join("");
+let selectedAvatar = "🐱";
+function identityModal(action) {
+  pendingAction = action;
+  selectedAvatar = "🐱";
+  $("identityTitle").textContent = action === "create" ? "Pon tu nombre y crea sala" : "Pon tu nombre para unirte";
+  $("confirmIdentity").textContent = action === "create" ? "Crear sala" : "Unirme a la sala";
+  $("playerName").value = "";
+  $("avatarOptions").innerHTML = avatarChoices.map((avatar) =>
+    '<button class="avatar-option ' + (avatar === selectedAvatar ? "selected" : "") + '" type="button" data-avatar="' + avatar + '" aria-label="Avatar ' + avatar + '" aria-pressed="' + (avatar === selectedAvatar) + '">' + avatar + '</button>'
+  ).join("");
   $("avatarOptions").querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
-    profile.avatar = button.dataset.avatar;
-    profileModal();
+    selectedAvatar = button.dataset.avatar;
+    $("avatarOptions").querySelectorAll("button").forEach((option) => {
+      const selected = option.dataset.avatar === selectedAvatar;
+      option.classList.toggle("selected", selected);
+      option.setAttribute("aria-pressed", String(selected));
+    });
   }));
-  $("profileColors").querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
-    profile.color = button.dataset.color;
-    profileModal();
-  }));
-  $("profileModal").classList.remove("hidden");
-  api("/api/profile?id=" + encodeURIComponent(profile.id)).then((stats) => {
-    $("profileStats").innerHTML = stats
-      ? "<span>🏆 " + stats.gamesWon + " victorias</span><span>✏️ " + stats.gamesPlayed + " partidas</span><span>🔥 racha " + stats.bestStreak + "</span>"
-      : "<span>Aún no hay estadísticas guardadas</span>";
-  }).catch(() => { $("profileStats").innerHTML = "<span>Estadísticas no disponibles ahora.</span>"; });
-}
-function ensureName() {
-  if (!profile.name) {
-    profileModal();
-    $("profileName").focus();
-    return false;
-  }
-  return true;
+  $("identityModal").classList.remove("hidden");
+  requestAnimationFrame(() => $("playerName").focus());
 }
 function createRoom() {
-  if (!ensureName()) { pendingAction = "create"; return; }
-  pendingAction = null;
-  lastRoomAttempt = { type: "create" };
-  duplicateRetryCount = 0;
-  emit("create", { player: profile });
+  identityModal("create");
 }
 function joinRoom() {
-  if (!ensureName()) { pendingAction = "join"; return; }
   const code = $("roomCodeInput").value.trim().toUpperCase();
   if (code.length !== 6) return toast("El código tiene seis caracteres.");
+  identityModal("join");
+}
+function submitIdentity(event) {
+  event.preventDefault();
+  const name = $("playerName").value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 20);
+  if (!name) return toast("Escribe un nombre para esta sala.");
+  const action = pendingAction;
+  if (!action) return;
+  const code = $("roomCodeInput").value.trim().toUpperCase();
+  if (action === "join" && code.length !== 6) return toast("El código tiene seis caracteres.");
+  player = makePlayer(name, selectedAvatar);
+  $("identityModal").classList.add("hidden");
   pendingAction = null;
-  invitationCode = null;
-  lastRoomAttempt = { type: "join", code };
   duplicateRetryCount = 0;
-  emit("join", { code, player: profile });
+  if (action === "create") {
+    lastRoomAttempt = { type: "create" };
+    emit("create", { player });
+  } else {
+    invitationCode = null;
+    lastRoomAttempt = { type: "join", code };
+    emit("join", { code, player });
+  }
 }
 function saveSettings() {
   if (!room) return;
@@ -395,7 +396,7 @@ function setupCanvas() {
     lastPoint = next;
   }
   canvas.addEventListener("pointerdown", (event) => {
-    if (!room || room.phase !== "draw" || room.drawerId !== profile.id) return;
+    if (!room || room.phase !== "draw" || room.drawerId !== player.id) return;
     drawing = true;
     canvas.setPointerCapture(event.pointerId);
     lastPoint = canvasPoint(event);
@@ -423,35 +424,16 @@ $("createButton").addEventListener("click", createRoom);
 $("joinButton").addEventListener("click", joinRoom);
 $("roomCodeInput").addEventListener("input", (event) => { event.target.value = event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6); });
 $("roomCodeInput").addEventListener("keydown", (event) => { if (event.key === "Enter") joinRoom(); });
-$("profileButton").addEventListener("click", profileModal);
-$("closeProfile").addEventListener("click", () => $("profileModal").classList.add("hidden"));
-$("profileModal").addEventListener("click", (event) => { if (event.target === $("profileModal")) $("profileModal").classList.add("hidden"); });
-$("globalButton").addEventListener("click", async () => {
-  $("leaderboardModal").classList.remove("hidden");
-  $("globalRankList").innerHTML = '<div class="global-rank-empty">Cargando clasificación…</div>';
-  try {
-    const rows = await api("/api/leaderboard");
-    $("globalRankList").innerHTML = rows.length ? rows.map((row, index) =>
-      '<div class="ranking-row"><span class="ranking-rank">#' + (index + 1) + '</span><span class="ranking-avatar" style="background:' + esc(row.color) + '35">' + esc(row.avatar) + '</span><span class="ranking-name">' + esc(row.name) + '</span><span class="ranking-score">' + row.totalScore + ' pts</span></div>'
-    ).join("") : '<div class="global-rank-empty">Aún no hay partidas guardadas. ¡Estrena el ranking!</div>';
-  } catch {
-    $("globalRankList").innerHTML = '<div class="global-rank-empty">No se pudo cargar el ranking.</div>';
-  }
-});
-$("closeLeaderboard").addEventListener("click", () => $("leaderboardModal").classList.add("hidden"));
-$("leaderboardModal").addEventListener("click", (event) => { if (event.target === $("leaderboardModal")) $("leaderboardModal").classList.add("hidden"); });
-$("saveProfile").addEventListener("click", () => {
-  profile.name = $("profileName").value.trim().slice(0, 20);
-  if (!profile.name) return toast("Pon un nombre para jugar.");
-  saveProfile();
-  $("profileModal").classList.add("hidden");
-  const action = pendingAction;
+$("identityForm").addEventListener("submit", submitIdentity);
+$("cancelIdentity").addEventListener("click", () => {
   pendingAction = null;
-  if (action === "create") createRoom();
-  if (action === "join") joinRoom();
-  api("/api/profile", { method: "PUT", body: JSON.stringify(profile) })
-    .then(() => toast("Perfil guardado."))
-    .catch(() => toast("Perfil guardado en este navegador."));
+  $("identityModal").classList.add("hidden");
+});
+$("identityModal").addEventListener("click", (event) => {
+  if (event.target === $("identityModal")) {
+    pendingAction = null;
+    $("identityModal").classList.add("hidden");
+  }
 });
 $("roundsValue").parentElement.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
   const next = Math.max(1, Math.min(10, Number($("roundsValue").textContent) + Number(button.dataset.delta)));
@@ -471,11 +453,12 @@ document.querySelectorAll(".mode-card").forEach((button) => button.addEventListe
 }));
 $("startButton").addEventListener("click", () => emit("start"));
 $("leaveButton").addEventListener("click", () => {
-  if (room && room.hostId === profile.id && !confirm("Si sales, se cerrará la sala para todo el mundo. ¿Continuar?")) return;
+  if (room && room.hostId === player.id && !confirm("Si sales, se cerrará la sala para todo el mundo. ¿Continuar?")) return;
   emit("leave");
   room = null;
   roomCode = null;
   invitationCode = null;
+  clearRoomPlayer();
   history.replaceState({}, "", location.pathname);
   showView("homeView");
 });
@@ -534,19 +517,14 @@ $("reactionButton").addEventListener("click", () => {
     button.className = "reaction-button done";
   } else {
     const time = Math.round(performance.now() - reactionStarted);
-    let best = 0;
-    try { best = Number(localStorage.getItem("kitter-reaction-best") || 0); } catch {}
-    const next = !best || time < best ? time : best;
-    try { localStorage.setItem("kitter-reaction-best", String(next)); } catch {}
-    $("miniBest").textContent = next + " ms mejor";
+    if (!bestReaction || time < bestReaction) bestReaction = time;
+    $("miniBest").textContent = bestReaction + " ms mejor";
     reactionState = "done";
     button.textContent = time + " ms · Otra vez";
     button.className = "reaction-button done";
   }
 });
-let savedBest = 0;
-try { savedBest = Number(localStorage.getItem("kitter-reaction-best") || 0); } catch {}
-if (savedBest) $("miniBest").textContent = savedBest + " ms mejor";
+let bestReaction = 0;
 $("downloadGalleryButton").addEventListener("click", () => {
   if (!room?.drawings?.length) return;
   const columns = 3;
@@ -585,13 +563,8 @@ setInterval(() => {
 setInterval(() => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
 }, 5 * 60 * 1000);
-saveProfile();
 if (invitationCode) {
   $("roomCodeInput").value = invitationCode;
-  if (!profile.name) {
-    pendingAction = "join";
-    profileModal();
-    $("profileName").focus();
-  }
+  if (!player.name) identityModal("join");
 }
 connect();

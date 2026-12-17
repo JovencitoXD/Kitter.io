@@ -3,8 +3,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { randomUUID } from "node:crypto";
-import { getProfile, leaderboard, playerHistory, recordMatch, saveProfile } from "./server/storage.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
@@ -58,8 +56,8 @@ const words = [
   "quesadilla","churro","croqueta","taco","paella","sushi","tostada","tarta de manzana","batido","flan",
   "bufanda larga","par de botas","caja de herramientas","radio antigua","videoconsola","mando a distancia","teclado","ratón de ordenador","auriculares","impresora"
 ];
-const profileAvatars = new Set(["🐱","🐸","🦊","🐼","🐙","🦄","🐵","🐧","🐰","🐻","🦋","👾","🐯","🐨","🦝","🐲"]);
-const profileColors = new Set(["#9b7bff","#ff8b79","#ffbd59","#4fc6a3","#4f9dff","#ef79ad","#6a687e"]);
+const playerAvatars = ["🐱","🐸","🦊","🐼","🐙","🦄","🐵","🐧","🐰","🐻","🦋","👾","🐯","🐨","🦝","🐲"];
+const avatarColors = ["#9b7bff","#4fc6a3","#ff8b79","#ffbd59","#4f9dff","#ef79ad","#6a687e"];
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function code() {
@@ -296,16 +294,6 @@ function finishGame(room) {
     id: player.id, name: player.name, avatar: player.avatar, score: player.score,
     color: player.color, bestStreak: player.bestStreak || 0, place: index + 1
   }));
-  const match = {
-    id: randomUUID(), roomCode: room.code, startedAt: room.startedAt || new Date().toISOString(),
-    endedAt: new Date().toISOString(), mode: room.settings.mode, rounds: room.settings.rounds,
-    players: room.players.map((player) => ({
-      id: player.id, name: player.name, avatar: player.avatar, color: player.color,
-      score: player.score, bestStreak: player.bestStreak || 0
-    })),
-    results: room.results, drawings: room.drawings
-  };
-  recordMatch(match).catch((error) => console.error("No se pudo guardar la partida:", error.message));
   broadcast(room);
 }
 
@@ -320,7 +308,6 @@ function createRoom(ws, player) {
     strokes: [], strokePoints: 0, chat: [], guessed: [], drawings: [], results: [], recap: null, timer: null, hintTimer: null
   };
   rooms.set(roomCode, room);
-  saveProfile(player).catch((error) => console.error("No se pudo guardar el perfil:", error.message));
   ws.roomCode = roomCode;
   ws.playerId = player.id;
   send(ws, "created", { code: roomCode });
@@ -331,10 +318,12 @@ function parsePlayer(input) {
   const id = String(input?.id || "");
   const name = String(input?.name || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 20);
   if (!uuidPattern.test(id) || !name) return null;
+  const avatar = playerAvatars.includes(input.avatar) ? input.avatar : "🐱";
+  const avatarIndex = playerAvatars.indexOf(avatar);
   return {
     id, name,
-    avatar: profileAvatars.has(input.avatar) ? input.avatar : "🐱",
-    color: profileColors.has(input.color) ? input.color : "#9b7bff"
+    avatar,
+    color: avatarColors[avatarIndex % avatarColors.length]
   };
 }
 
@@ -343,10 +332,10 @@ function handle(ws, message) {
   if (data.type === "heartbeat") return send(ws, "heartbeat", { at: Date.now() });
   if (data.type === "create") {
     const player = parsePlayer(data.player);
-    if (!player) return send(ws, "error", { message: "El perfil no es válido. Elige un nombre para continuar." });
+    if (!player) return send(ws, "error", { message: "Elige un nombre y un avatar para esta sala." });
     if (ws.roomCode && rooms.has(ws.roomCode)) return send(ws, "error", { message: "Ya estás dentro de una sala." });
     const alreadyActive = [...rooms.values()].some((room) => room.players.some((member) => member.id === player.id && member.connected));
-    if (alreadyActive) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese perfil ya está conectado en otra pestaña." });
+    if (alreadyActive) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese jugador ya está conectado en otra pestaña." });
     createRoom(ws, player);
     return;
   }
@@ -354,14 +343,14 @@ function handle(ws, message) {
     const room = rooms.get(String(data.code || "").toUpperCase());
     const player = parsePlayer(data.player);
     if (!room) return send(ws, "error", { message: "No encuentro esa sala. Revisa el código." });
-    if (!player) return send(ws, "error", { message: "El perfil no es válido. Elige un nombre para continuar." });
+    if (!player) return send(ws, "error", { message: "Elige un nombre y un avatar para esta sala." });
     if (ws.roomCode && rooms.has(ws.roomCode) && ws.roomCode !== room.code) return send(ws, "error", { message: "Ya estás dentro de otra sala." });
     const activeElsewhere = [...rooms.values()].some((other) => other.code !== room.code && other.players.some((member) => member.id === player.id && member.connected));
-    if (activeElsewhere) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese perfil ya está conectado en otra pestaña." });
+    if (activeElsewhere) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese jugador ya está conectado en otra pestaña." });
     pruneDisconnectedLobbyPlayers(room);
     const returning = room.players.find((item) => item.id === player.id);
     if (returning) {
-      if (returning.connected && returning.ws !== ws) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese perfil ya está conectado en otra pestaña." });
+      if (returning.connected && returning.ws !== ws) return send(ws, "error", { code: "PLAYER_ALREADY_CONNECTED", message: "Ese jugador ya está conectado en otra pestaña." });
       returning.ws = ws;
       returning.connected = true;
       returning.disconnectedAt = null;
@@ -376,7 +365,6 @@ function handle(ws, message) {
     if (room.phase !== "lobby") return send(ws, "error", { message: "La partida ya está en marcha. Espera a que vuelva a la sala." });
     if (room.players.filter((item) => item.connected).length >= 10) return send(ws, "error", { message: "La sala está llena (máximo 10)." });
     room.players.push({ id: String(player.id), name: String(player.name).slice(0, 20), avatar: player.avatar || "🐱", color: player.color || "#9b7bff", score: 0, streak: 0, bestStreak: 0, ws, hostId: room.hostId, connected: true });
-    saveProfile(player).catch((error) => console.error("No se pudo guardar el perfil:", error.message));
     ws.roomCode = room.code;
     ws.playerId = player.id;
     broadcast(room);
@@ -542,41 +530,8 @@ function beginGame(room) {
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, "http://localhost").pathname;
   if (pathname.startsWith("/api/")) {
-    response.setHeader("Content-Type", "application/json; charset=utf-8");
-    try {
-      if (pathname === "/api/leaderboard" && request.method === "GET") {
-        response.end(JSON.stringify(await leaderboard()));
-        return;
-      }
-      if (pathname === "/api/profile" && request.method === "GET") {
-        const id = new URL(request.url, "http://localhost").searchParams.get("id") || "";
-        response.end(JSON.stringify(await getProfile(id)));
-        return;
-      }
-      if (pathname === "/api/history" && request.method === "GET") {
-        const id = new URL(request.url, "http://localhost").searchParams.get("id") || "";
-        response.end(JSON.stringify(await playerHistory(id)));
-        return;
-      }
-      if (pathname === "/api/profile" && request.method === "PUT") {
-        let body = "";
-        for await (const chunk of request) body += chunk;
-        const profile = parsePlayer(JSON.parse(body));
-        if (!profile) {
-          response.writeHead(400).end(JSON.stringify({ error: "Perfil no válido" }));
-          return;
-        }
-        const saved = await saveProfile({
-          id: profile.id, name: profile.name, avatar: profile.avatar, color: profile.color
-        });
-        response.end(JSON.stringify(saved));
-        return;
-      }
-      response.writeHead(404).end(JSON.stringify({ error: "Ruta API no encontrada" }));
-    } catch (error) {
-      console.error("Error en API:", error.message);
-      response.writeHead(503).end(JSON.stringify({ error: "No se pudo consultar la base de datos." }));
-    }
+    response.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({ error: "Kitter no guarda perfiles ni clasificaciones globales." }));
     return;
   }
   const publicRoot = path.resolve(root, "public");
