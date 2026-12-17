@@ -717,14 +717,14 @@ $("reactionButton").addEventListener("click", () => {
     clearTimeout(reactionTimer);
     reactionState = "done";
     button.textContent = "¡Demasiado pronto! Otra vez";
-    button.className = "reaction-button done";
+    button.className = "reaction-button done early";
   } else {
     const time = Math.round(performance.now() - reactionStarted);
     if (!bestReaction || time < bestReaction) bestReaction = time;
-    $("miniBest").textContent = bestReaction + " ms mejor";
+    $("miniBest").textContent = bestReaction + " ms";
     reactionState = "done";
     button.textContent = time + " ms · Otra vez";
-    button.className = "reaction-button done";
+    button.className = "reaction-button done result";
   }
 });
 let bestReaction = 0;

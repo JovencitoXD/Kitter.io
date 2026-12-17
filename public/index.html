@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f3e8">
+  <meta name="theme-color" content="#111a13">
   <title>Kitter.io — Dibuja, adivina y ríete</title>
   <meta name="description" content="Una sala privada para dibujar, adivinar y picarse con tus amigos.">
   <link rel="stylesheet" href="/styles.css">
@@ -40,7 +40,7 @@
       <div class="hero-art" aria-label="Ilustración de una partida de dibujo">
         <div class="art-spark spark-a">✦</div><div class="art-spark spark-b">✳</div>
         <div class="sketch-card">
-          <div class="sketch-head"><span class="live-pill"><i></i> EN DIRECTO</span><span>RONDA 2 / 4</span></div>
+          <div class="sketch-head"><span class="sketch-label">KITTER · CUADERNO</span><span>RONDA 2 / 4</span></div>
           <div class="sketch-canvas">
             <svg viewBox="0 0 420 300" role="img" aria-label="Dibujo divertido de una nave espacial">
               <path class="draw-purple" d="M92 181c30-13 57-18 83-20 27-4 47-15 58-43l30-60 39 61c9 17 26 26 48 32l18 13-27 21c-16 13-39 17-64 17H152c-24 0-44-6-60-21z"/>
@@ -69,7 +69,7 @@
       <div class="room-banner"><div><span class="banner-label">CÓDIGO DE SALA</span><strong id="roomCodeLabel">———</strong><small>Solo entra quien tenga el código</small></div><button class="button button-white" id="copyLinkButton">Copiar invitación <span>↗</span></button></div>
       <div class="lobby-grid">
         <section class="panel players-panel"><div class="panel-heading"><div><span class="section-kicker">EN LA SALA</span><h3>Jugadores <span id="playerCount">0/10</span></h3></div><span class="host-tag">👑 anfitrión</span></div><div class="player-list" id="playerList"></div><div class="waiting-note" id="waitingNote">Falta alguien para poder empezar…</div>
-          <div class="minigame"><div class="minigame-heading"><span class="mini-game-icon">⚡</span><div><b>Mientras esperamos…</b><small>Minijuego de reacción</small></div><span class="mini-best" id="miniBest">—</span></div><button id="reactionButton" class="reaction-button">Pulsa para empezar</button></div>
+          <div class="minigame"><div class="minigame-heading"><span class="mini-game-icon">⚡</span><div class="mini-title"><small>MINIJUEGO</small><b>Reto de reflejos</b></div><div class="mini-record"><small>RÉCORD</small><b id="miniBest">—</b></div></div><p class="minigame-copy">¿Qué tal andas de reflejos? Pulsa cuando el botón cambie a verde.</p><button id="reactionButton" class="reaction-button" aria-live="polite">Pulsa para empezar</button><small class="minigame-hint">No te adelantes…</small></div>
         </section>
         <section class="panel settings-panel"><div class="panel-heading"><div><span class="section-kicker">REGLAS DE LA PARTIDA</span><h3>Ajustes</h3></div><span class="save-state" id="saveState">● se guardan en esta sala</span></div>
           <div class="setting-row"><div><b>Rondas</b><small>Todos dibujan una vez por ronda</small></div><div class="stepper"><button data-step="rounds" data-delta="-1">−</button><strong id="roundsValue">3</strong><button data-step="rounds" data-delta="1">+</button></div></div>
@@ -97,7 +97,7 @@
     </section>
 
     <section class="view game-view hidden" id="gameView">
-      <aside class="scoreboard panel"><div class="score-heading"><span class="section-kicker">EN DIRECTO</span><h3>Clasificación</h3></div><div id="scoreList"></div><div class="scoreboard-bottom"><span id="roundLabel">RONDA 1 / 3</span><span id="drawOrderLabel">✏️ —</span></div></aside>
+      <aside class="scoreboard panel"><div class="score-heading"><span class="section-kicker">DE ESTA PARTIDA</span><h3>Clasificación</h3></div><div id="scoreList"></div><div class="scoreboard-bottom"><span id="roundLabel">RONDA 1 / 3</span><span id="drawOrderLabel">✏️ —</span></div></aside>
       <section class="play-area">
         <div class="game-top"><div><span class="round-pill" id="gamePhaseLabel">Ronda 1 · turno 1</span><div class="word-display" id="wordDisplay">Elige una palabra…</div></div><div class="timer-ring" id="timerRing"><span id="gameTimer">80</span><small>seg</small></div></div>
         <div class="canvas-wrap"><canvas id="drawingCanvas" width="1000" height="600"></canvas><div class="canvas-empty" id="canvasEmpty"><span>✎</span><b>El dibujante está preparando su obra</b><small>Las teorías se aceptan en el chat →</small></div></div>
