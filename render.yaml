@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: kitter-io
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: corepack pnpm install --node-linker=hoisted --store-dir .pnpm-store
+    startCommand: node server.js
+    envVars:
+      - key: NODE_VERSION
+        value: 24

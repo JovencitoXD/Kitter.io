@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import WebSocket from "ws";
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+let port;
+let baseUrl;
+let tempDirectory;
+let serverProcess;
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const selected = probe.address().port;
+      probe.close((error) => error ? reject(error) : resolve(selected));
+    });
+  });
+}
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const response = await fetch(baseUrl + "/api/leaderboard");
+      if (response.ok) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("El servidor no respondió a tiempo.");
+}
+
+function makeClient() {
+  const ws = new WebSocket(baseUrl.replace("http", "ws") + "/live");
+  const client = { ws, events: [], waiters: [] };
+  ws.on("message", (raw) => {
+    const event = JSON.parse(raw.toString());
+    const index = client.events.push(event) - 1;
+    for (const waiter of client.waiters.slice()) {
+      if (index >= waiter.after && waiter.predicate(event)) {
+        clearTimeout(waiter.timer);
+        client.waiters.splice(client.waiters.indexOf(waiter), 1);
+        waiter.resolve(event);
+      }
+    }
+  });
+  client.open = () => new Promise((resolve, reject) => {
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+  client.send = (message) => ws.send(JSON.stringify(message));
+  client.waitFor = (predicate, after = 0, timeout = 10000) => {
+    const index = client.events.findIndex((event, position) => position >= after && predicate(event));
+    if (index >= 0) return Promise.resolve(client.events[index]);
+    return new Promise((resolve, reject) => {
+      const waiter = { predicate, after, resolve, reject, timer: null };
+      waiter.timer = setTimeout(() => {
+        client.waiters.splice(client.waiters.indexOf(waiter), 1);
+        reject(new Error("Tiempo agotado esperando un mensaje del servidor."));
+      }, timeout);
+      client.waiters.push(waiter);
+    });
+  };
+  client.close = () => new Promise((resolve) => {
+    if (ws.readyState === WebSocket.CLOSED) return resolve();
+    ws.once("close", resolve);
+    ws.close();
+  });
+  return client;
+}
+
+const isState = (predicate) => (event) => event.type === "state" && predicate(event.room);
+
+test("flujo multijugador, privacidad, puntuación, reconexión y guardado", { timeout: 70000 }, async (t) => {
+  port = await getFreePort();
+  baseUrl = "http://127.0.0.1:" + port;
+  tempDirectory = await mkdtemp(path.join(os.tmpdir(), "kitter-flow-"));
+  serverProcess = spawn(process.execPath, ["server.js"], {
+    cwd: projectRoot,
+    env: { ...process.env, PORT: String(port), DB_PATH: path.join(tempDirectory, "kitter.sqlite") },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let serverOutput = "";
+  serverProcess.stdout.on("data", (chunk) => { serverOutput += chunk.toString(); });
+  serverProcess.stderr.on("data", (chunk) => { serverOutput += chunk.toString(); });
+  t.after(async () => {
+    serverProcess?.kill();
+    await new Promise((resolve) => {
+      if (!serverProcess || serverProcess.exitCode !== null) return resolve();
+      serverProcess.once("exit", resolve);
+      setTimeout(resolve, 2500);
+    });
+    await rm(tempDirectory, { recursive: true, force: true });
+  });
+
+  await waitForServer().catch((error) => { throw new Error(error.message + "\n" + serverOutput); });
+  const page = await fetch(baseUrl + "/");
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Kitter\.io/);
+
+  const host = makeClient();
+  let guest = makeClient();
+  await Promise.all([host.open(), guest.open()]);
+  let mark = host.events.length;
+  host.send({ type: "heartbeat" });
+  await host.waitFor((event) => event.type === "heartbeat", mark);
+  const hostProfile = { id: randomUUID(), name: "Dibu", avatar: "🐱", color: "#9b7bff" };
+  const guestProfile = { id: randomUUID(), name: "Adivina", avatar: "🐸", color: "#4fc6a3" };
+
+  const createMark = host.events.length;
+  host.send({ type: "create", player: hostProfile });
+  const created = await host.waitFor((event) => event.type === "created", createMark);
+  const roomCode = created.code;
+  mark = host.events.length;
+  host.send({ type: "start" });
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(host.events.slice(mark).some((event) => event.type === "state" && event.room.phase !== "lobby"), false, "una persona no puede iniciar la partida");
+  const joinMark = host.events.length;
+  guest.send({ type: "join", code: roomCode, player: guestProfile });
+  const lobby = await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2), joinMark);
+  assert.equal(lobby.room.players.filter((player) => player.connected).length, 2);
+
+  const duplicateTab = makeClient();
+  await duplicateTab.open();
+  let duplicateMark = duplicateTab.events.length;
+  duplicateTab.send({ type: "join", code: roomCode, player: hostProfile });
+  assert.equal((await duplicateTab.waitFor((event) => event.type === "error", duplicateMark)).code, "PLAYER_ALREADY_CONNECTED");
+  duplicateMark = duplicateTab.events.length;
+  duplicateTab.send({ type: "create", player: hostProfile });
+  assert.equal((await duplicateTab.waitFor((event) => event.type === "error", duplicateMark)).code, "PLAYER_ALREADY_CONNECTED");
+  await duplicateTab.close();
+
+  const disconnectMark = host.events.length;
+  await guest.close();
+  await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && !room.players.find((player) => player.id === guestProfile.id).connected), disconnectMark, 3000);
+  guest = makeClient();
+  await guest.open();
+  mark = host.events.length;
+  guest.send({ type: "join", code: roomCode, player: guestProfile });
+  await host.waitFor(isState((room) => room.phase === "lobby" && room.players.length === 2 && room.players.find((player) => player.id === guestProfile.id).connected), mark);
+
+  mark = host.events.length;
+  host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 15, mode: "onechance", hints: false, autoWords: false } });
+  const configured = await host.waitFor(isState((room) => room.settings.mode === "onechance" && room.settings.rounds === 1), mark);
+  assert.equal(configured.room.settings.autoWords, false);
+
+  mark = host.events.length;
+  host.send({ type: "start" });
+  await host.waitFor(isState((room) => room.phase === "countdown"), mark);
+  mark = host.events.length;
+  await host.waitFor(isState((room) => room.phase === "words"), mark, 7000);
+  const guestDuringWords = guest.events.length;
+  const lateJoiner = makeClient();
+  await lateJoiner.open();
+  lateJoiner.send({ type: "join", code: roomCode, player: { id: randomUUID(), name: "Tardío", avatar: "🐱", color: "#9b7bff" } });
+  await lateJoiner.waitFor((event) => event.type === "error", 0);
+  await lateJoiner.close();
+  await guest.waitFor(isState((room) => room.phase === "words"), guestDuringWords);
+  mark = host.events.length;
+  await new Promise((resolve) => setTimeout(resolve, 15100));
+  host.send({ type: "words", words: ["escalera magnética", "calcetines parlantes", "cactus astronauta"] });
+  let current = await host.waitFor(isState((room) => room.phase === "choose"), mark);
+  const seenOptions = new Set();
+
+  for (let turn = 0; turn < 2; turn++) {
+    if (current.room.phase !== "choose") {
+      current = await host.waitFor(isState((room) => room.phase === "choose"), host.events.length, 8000);
+    }
+    const drawer = current.room.drawerId === hostProfile.id ? host : guest;
+    const guesser = drawer === host ? guest : host;
+    const drawerState = drawer === host
+      ? current.room
+      : (await drawer.waitFor(isState((room) => room.phase === "choose" && room.drawerId === guestProfile.id), 0)).room;
+    assert.equal(drawerState.options.length, 3);
+    drawerState.options.forEach((word) => seenOptions.add(word));
+    const guesserState = drawer === host
+      ? (await guest.waitFor(isState((room) => room.phase === "choose" && room.drawerId === hostProfile.id), 0)).room
+      : current.room;
+    assert.equal(guesserState.options, null, "las opciones secretas solo se envían al dibujante");
+    const word = drawerState.options[0];
+    mark = host.events.length;
+    drawer.send({ type: "choose", word });
+    const drawingState = await host.waitFor(isState((room) => room.phase === "draw" && room.drawerId === drawerState.drawerId), mark);
+    const guesserDrawingState = drawer === host
+      ? (await guest.waitFor(isState((room) => room.phase === "draw" && room.drawerId === hostProfile.id), 0)).room
+      : drawingState.room;
+    assert.notEqual(guesserDrawingState.hint, word, "la palabra secreta no se filtra al adivinador");
+    let strokeMark = guesser.events.length;
+    drawer.send({ type: "stroke", stroke: { color: "#ff0000", size: 6, erase: false, points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.8 }] } });
+    const liveStroke = await guesser.waitFor((event) => event.type === "stroke", strokeMark);
+    assert.equal(liveStroke.stroke.points.length, 2);
+    const clearMark = host.events.length;
+    drawer.send({ type: "clear" });
+    const cleared = await host.waitFor(isState((room) => room.phase === "draw" && room.strokes.length === 0), clearMark);
+    assert.equal(cleared.room.strokes.length, 0, "borrar limpia el tablero compartido");
+    strokeMark = guesser.events.length;
+    drawer.send({ type: "stroke", stroke: { color: "#ff0000", size: 6, erase: false, points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.8 }] } });
+    await guesser.waitFor((event) => event.type === "stroke", strokeMark);
+    mark = host.events.length;
+    guesser.send({ type: "guess", text: word });
+    const afterGuess = await host.waitFor(isState((room) => room.phase === "between" || room.phase === "recap"), mark);
+    if (turn === 0) {
+      assert.equal(afterGuess.room.phase, "between");
+      current = await host.waitFor(isState((room) => room.phase === "choose"), host.events.length, 8000);
+    } else {
+      assert.equal(afterGuess.room.phase, "recap");
+      current = await host.waitFor(isState((room) => room.phase === "results"), host.events.length, 8000);
+    }
+  }
+
+  assert.equal(current.room.drawings.length, 2);
+  assert.equal(current.room.results.length, 2);
+  assert.deepEqual(current.room.results.map((player) => player.score).sort((a, b) => a - b), [175, 175]);
+  assert.equal(current.room.drawings[0].strokes.length, 1);
+  assert.equal(seenOptions.size, 6, "las opciones se retiran del saco incluso cuando no se eligen");
+  const ranking = await fetch(baseUrl + "/api/leaderboard").then((response) => response.json());
+  const storedIds = ranking.filter((player) => [hostProfile.id, guestProfile.id].includes(player.id));
+  assert.equal(storedIds.length, 2);
+  assert.ok(storedIds.every((player) => player.gamesPlayed === 1 && player.totalScore === 175));
+
+  mark = host.events.length;
+  host.send({ type: "lobby" });
+  const lobbyAgain = await host.waitFor(isState((room) => room.phase === "lobby"), mark);
+  assert.equal(lobbyAgain.room.settings.mode, "onechance");
+
+  async function quickRematch(mode, expectedScores) {
+    mark = host.events.length;
+    host.send({ type: "settings", settings: { rounds: 1, drawSeconds: 30, wordSeconds: 15, mode, hints: false, autoWords: true } });
+    await host.waitFor(isState((room) => room.phase === "lobby" && room.settings.mode === mode), mark);
+    mark = host.events.length;
+    host.send({ type: "start" });
+    await host.waitFor(isState((room) => room.phase === "countdown"), mark);
+    mark = host.events.length;
+    await host.waitFor(isState((room) => room.phase === "words"), mark, 7000);
+    let guestCursor = guest.events.length;
+    mark = host.events.length;
+    host.send({ type: "randomWords", count: 6 });
+    let state = await host.waitFor(isState((room) => room.phase === "choose"), mark);
+    for (let turn = 0; turn < 2; turn++) {
+      const drawer = state.room.drawerId === hostProfile.id ? host : guest;
+      const guesser = drawer === host ? guest : host;
+      const drawerState = drawer === host
+        ? state.room
+        : (await guest.waitFor(isState((room) => room.phase === "choose" && room.drawerId === guestProfile.id), guestCursor)).room;
+      const word = drawerState.options[0];
+      const nextHostCursor = host.events.length;
+      const nextGuestCursor = guest.events.length;
+      drawer.send({ type: "choose", word });
+      await host.waitFor(isState((room) => room.phase === "draw" && room.drawerId === drawerState.drawerId), nextHostCursor);
+      guesser.send({ type: "guess", text: word });
+      const between = await host.waitFor(isState((room) => room.phase === "between" || room.phase === "recap"), nextHostCursor);
+      if (turn === 0) {
+        state = await host.waitFor(isState((room) => room.phase === "choose"), host.events.length, 8000);
+        guestCursor = nextGuestCursor;
+      } else {
+        assert.equal(between.room.phase, "recap");
+        state = await host.waitFor(isState((room) => room.phase === "results"), host.events.length, 8000);
+      }
+    }
+    assert.deepEqual(state.room.results.map((player) => player.score).sort((a, b) => a - b), expectedScores);
+  }
+
+  await quickRematch("equal", [120, 120]);
+  mark = host.events.length;
+  host.send({ type: "lobby" });
+  await host.waitFor(isState((room) => room.phase === "lobby"), mark);
+  await quickRematch("progressive", [200, 200]);
+  mark = host.events.length;
+  host.send({ type: "close" });
+  await host.waitFor((event) => event.type === "closed", mark);
+  await Promise.all([host.close(), guest.close()]);
+});
