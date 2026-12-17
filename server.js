@@ -578,8 +578,12 @@ const server = createServer(async (request, response) => {
   }
   try {
     const body = await readFile(target);
-    const type = target.endsWith(".css") ? "text/css" : target.endsWith(".js") ? "text/javascript" : "text/html";
-    response.writeHead(200, { "Content-Type": type + "; charset=utf-8", "Cache-Control": "no-store" });
+    const contentType = target.endsWith(".css") ? "text/css; charset=utf-8"
+      : target.endsWith(".js") ? "text/javascript; charset=utf-8"
+      : target.endsWith(".png") ? "image/png"
+      : target.endsWith(".ico") ? "image/x-icon"
+      : "text/html; charset=utf-8";
+    response.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-store" });
     response.end(body);
   } catch {
     response.writeHead(404).end("No encontrado");
