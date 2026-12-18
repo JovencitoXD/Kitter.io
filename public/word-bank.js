@@ -1,4 +1,5 @@
 // Kitter Word Bank: metadata y selección inspiradas en los bancos de juegos de dibujo.
+import { normalizeWord, validateWord } from "./word-rules.js";
 const CATEGORY_RULES = [
   ["animales", /gato|perro|pez|ave|p[aá]jaro|insecto|mam[ií]fero|reptil|anfibio|mariposa|tibur[oó]n|ballena|le[oó]n|tigre|caballo|vaca|oveja|cerdo|oso|lobo|zorro|elefante|jirafa|mono|serpiente|rana|pulpo|delf[ií]n|canguro|koala|ping[uü]ino|[aá]guila|b[uú]ho|ara[nñ]a|abeja|hormiga/i],
   ["comida", /comida|alimento|fruta|verdura|pizza|hamburguesa|pan|queso|arroz|pasta|chocolate|helado|pastel|galleta|cocina|bebida|caf[eé]|leche|zumo|sopa|ensalada|caramelo|bocadillo/i],
@@ -35,8 +36,15 @@ function getDifficulty(word) {
 }
 
 export function createWordBank(words) {
+  const seen = new Set();
   return words
-    .filter((word) => typeof word === "string" && word.trim())
+    .filter((word) => {
+      if (typeof word !== "string" || !validateWord(word).valid) return false;
+      const key = normalizeWord(word);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .map((word, index) => ({
       id: index + 1,
       word,
