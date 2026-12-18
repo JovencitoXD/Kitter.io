@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { avatarChoices, avatarColorFor } from "./public/avatars.js";
 import { cleanWord, normalizeWord, validateWord } from "./public/word-rules.js";
+import { createWordBank, selectWord } from "./public/word-bank.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
@@ -1259,7 +1260,8 @@ const words = [
   "mágicas", "macedonios", "lujoso", "lloraré", "llorado", "llévenlos", "llamarían", "limpiemos",
   "lavé", "lavas", "lavan", "lastimo", "laceraciones", "juzgo", "júntense", "irregular",
   "invitarlos", "invítame", "invaden", "inundar", "inundaciones", "interrogación", "interfiere", "insultado",
-  "insomnio", "informaremos", "incontables", "incendiado", "importarle", "impedimento", "ignorantes", "idealista"
+  "insomnio", "informaremos", "incontables", "in
+const wordBank = createWordBank(words);cendiado", "importarle", "impedimento", "ignorantes", "idealista"
 ];
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -1309,15 +1311,19 @@ function sampleThree(pool) {
 
 function fillWords(room, count) {
   const seen = new Set([...room.used, ...room.pool.map(normalizeWord)]);
-  const candidates = words.filter((word) => validateWord(word).valid).sort(() => Math.random() - 0.5);
+  const selectedCategories = new Set();
+  const playersPerRound = Math.max(1, room.players.length);
+  const roundIndex = Math.floor((room.turnIndex || 0) / playersPerRound);
+  const targetDifficulty = room.settings.mode === "progressive"
+    ? Math.min(0.88, 0.24 + roundIndex * 0.11)
+    : 0.52;
+
   while (room.pool.length < count) {
-    let word = candidates.find((candidate) => !seen.has(normalizeWord(candidate)));
-    if (!word) {
-      const base = words[Math.floor(Math.random() * words.length)];
-        word = base + " " + (room.pool.length + 1);
-    }
-    seen.add(normalizeWord(word));
-    room.pool.push(word);
+    const entry = selectWord(wordBank, seen, targetDifficulty, selectedCategories);
+    if (!entry) break;
+    seen.add(normalizeWord(entry.word));
+    selectedCategories.add(entry.category);
+    room.pool.push(entry.word);
   }
 }
 
