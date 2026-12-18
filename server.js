@@ -1261,8 +1261,9 @@ const words = [
   "lavé", "lavas", "lavan", "lastimo", "laceraciones", "juzgo", "júntense", "irregular",
   "invitarlos", "invítame", "invaden", "inundar", "inundaciones", "interrogación", "interfiere", "insultado",
   "insomnio", "informaremos", "incontables", "in
-const wordBank = createWordBank(words);cendiado", "importarle", "impedimento", "ignorantes", "idealista"
+cendiado", "importarle", "impedimento", "ignorantes", "idealista"
 ];
+const wordBank = createWordBank(words);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function code() {
